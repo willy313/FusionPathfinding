@@ -19,6 +19,7 @@
 #include <ctime>
 #include <exception>
 #include <unordered_map>
+#include <deque>
 
 namespace FlowLog
 {
@@ -29,7 +30,7 @@ namespace FlowLog
 		C_CreateGrid, C_CreateGridFit, C_ClearObstacles, C_AddFusion, C_AddFusionLayer, C_AddObjects, C_RemoveObjects,
 		C_SetBudget, C_AddAvoid, C_AddAvoidPos, C_RemoveAvoid, C_ClearAvoid, C_MakeAvoid, C_StopAvoid,
 		C_DebugGrid, C_DebugBoundary, C_RescanArea, C_RescanAll, C_SetPrecision, C_SetSizePercent, C_SetLogPath,
-		C_RemoveBackdrops, C_RemoveSpace, C_DebugShowMap, C_DebugShowObject, C_Display,
+		C_RemoveBackdrops, C_RemoveSpace, C_DebugShowMap, C_DebugShowObject, C_Display, C_ClearDiagnostics,
 		C_CondBlocked, C_CondPathObjects, C_CondPathPositions, C_CondReached,
 		C_Direction, C_DirectionAt, C_PathDistance, C_PathDistanceAt, C_HasPath, C_HasPathAt, C_IsBlocked, C_GridInfo, C_Text, C_HasReached,
 		C_Handle, C_RefreshAgents, C_Construct, C_Destruct,
@@ -40,7 +41,7 @@ namespace FlowLog
 		"Action CreateGrid", "Action CreateGridFitFrame", "Action ClearObstacles", "Action AddFusionObstacles", "Action AddFusionObstaclesAtLayer", "Action AddObjectsAsObstacles", "Action RemoveObjectsAsObstacles",
 		"Action SetCellsPerFrame", "Action AddObjectsToAvoid", "Action AddPositionToAvoid", "Action RemoveObjectsToAvoid", "Action ClearAreasToAvoid", "Action MakeObjectsAvoidEachOther", "Action StopObjectsAvoidingEachOther",
 		"Action DebugSaveGridImage", "Action DebugSaveBoundaryImage", "Action RescanFusionObstaclesInArea", "Action RescanAllFusionObstacles", "Action SetFusionObstaclePrecision", "Action SetPathfindingSizePercent", "Action SetLogFile",
-		"Action RemoveBackdropObstacles", "Action RemovePersonalSpace", "Action DebugShowMap", "Action DebugShowObject", "Display (debug drawing)",
+		"Action RemoveBackdropObstacles", "Action RemovePersonalSpace", "Action DebugShowMap", "Action DebugShowObject", "Display (debug drawing)", "Action ClearDiagnostics",
 		"Condition PositionIsBlocked", "Condition PathBetweenObjectsIsClear", "Condition PathBetweenPositionsIsClear", "Condition ObjectReachedDestination",
 		"Expression Direction", "Expression DirectionAt", "Expression PathDistance", "Expression PathDistanceAt", "Expression HasPath", "Expression HasPathAt", "Expression IsBlocked", "Expression grid information", "Expression text", "Expression HasReached",
 		"Handle (per-frame update)", "RefreshAgents", "Extension created", "Extension destroyed"
@@ -66,9 +67,22 @@ namespace FlowLog
 		static constexpr int RingSize = 64;
 		static constexpr int MaxRepeats = 5; // how often one warning is written before it is silenced
 
+		// The log is kept in memory (see Text(), shown by the Diagnostics$ expression). A file is only written once a
+		// path has been set with the "Also write the log to a file" action.
 		void SetPath(const std::string& utf8) { path = utf8; lastDecidedAutomatically = false; PrepareWidePath(); }
-		const std::string& Path() { if (path.empty()) ChooseDefaultPath(); return path; }
+		const std::string& Path() const { return path; }
 		const std::string& LastError() const { return lastError; }
+
+		static constexpr std::size_t MaxLines = 200;
+		// The most recent lines, oldest first, separated by Windows line breaks (as Fusion's text objects expect).
+		std::string Text(std::size_t maxLines) const
+		{
+			std::string out;
+			const std::size_t first = lines.size() > maxLines ? lines.size() - maxLines : 0;
+			for (std::size_t i = first; i < lines.size(); ++i) { out += lines[i]; out += "\r\n"; }
+			return out;
+		}
+		void ClearText() { lines.clear(); lastError.clear(); repeats.clear(); }
 		void SetSnapshot(const Snapshot& s) { snap = s; }
 		const Snapshot& GetSnapshot() const { return snap; }
 
@@ -110,10 +124,13 @@ namespace FlowLog
 		// Raw line (used for session headers and crash reports written by the portable part).
 		void WriteLine(const char* level, const char* text)
 		{
-			const std::string& p = Path();
-			std::FILE* f = OpenForAppend(p);
-			if (!f) return;
 			char stamp[40]; Timestamp(stamp, sizeof stamp);
+			// in memory: time of day only ("2026-12-09 " is cut off)
+			lines.push_back(std::string(std::strlen(stamp) > 11 ? stamp + 11 : stamp) + " " + level + " " + text);
+			while (lines.size() > MaxLines) lines.pop_front();
+			if (path.empty()) return;
+			std::FILE* f = OpenForAppend(path);
+			if (!f) return;
 			std::fprintf(f, "%s [%s] %s\n", stamp, level, text);
 			std::fclose(f);
 		}
@@ -124,8 +141,11 @@ namespace FlowLog
 			RotateIfLarge();
 			char line[256]; std::snprintf(line, sizeof line, "---- %s (build %s %s) ----", what, __DATE__, __TIME__);
 			WriteLine("INFO ", line);
-			std::snprintf(line, sizeof line, "log file: %s", Path().c_str());
-			WriteLine("INFO ", line);
+			if (!path.empty())
+			{
+				std::snprintf(line, sizeof line, "log file: %s", path.c_str());
+				WriteLine("INFO ", line);
+			}
 		}
 
 		void ResetRepeatCounts() { repeats.clear(); }
@@ -141,6 +161,7 @@ namespace FlowLog
 		CrumbEntry ring[RingSize] = {};
 		unsigned next = 0;
 		std::unordered_map<const char*, int> repeats;
+		std::deque<std::string> lines;
 
 		bool Allowed(const char* key)
 		{
@@ -158,7 +179,6 @@ namespace FlowLog
 
 		static unsigned NowTick();
 		static void Timestamp(char* buf, size_t size);
-		void ChooseDefaultPath();
 		void RotateIfLarge();
 		static std::FILE* OpenForAppend(const std::string& utf8Path);
 		void PrepareWidePath();
@@ -224,29 +244,10 @@ namespace FlowLog
 		wchar_t* dst = detail::WidePath();
 		std::wcsncpy(dst, w.c_str(), 1039); dst[1039] = 0;
 	}
-	inline void Logger::ChooseDefaultPath()
-	{
-		// next to the running application, if we can write there; otherwise the Temp folder
-		wchar_t exe[MAX_PATH] = {};
-		GetModuleFileNameW(nullptr, exe, MAX_PATH);
-		std::wstring dir(exe);
-		const size_t slash = dir.find_last_of(L"\\/");
-		dir = slash == std::wstring::npos ? L"" : dir.substr(0, slash + 1);
-		std::wstring candidate = dir + L"DirectionalPathfinder.log";
-		std::FILE* f = _wfopen(candidate.c_str(), L"ab");
-		if (f) std::fclose(f);
-		else
-		{
-			wchar_t tmp[MAX_PATH] = {};
-			GetTempPathW(MAX_PATH, tmp);
-			candidate = std::wstring(tmp) + L"DirectionalPathfinder.log";
-		}
-		path = detail::Narrow(candidate.c_str());
-		PrepareWidePath();
-	}
 	inline void Logger::RotateIfLarge()
 	{
-		const std::wstring w = detail::Widen(Path());
+		if (path.empty()) return;
+		const std::wstring w = detail::Widen(path);
 		WIN32_FILE_ATTRIBUTE_DATA info;
 		if (GetFileAttributesExW(w.c_str(), GetFileExInfoStandard, &info) && info.nFileSizeLow > (1u << 20) && info.nFileSizeHigh == 0)
 			MoveFileExW(w.c_str(), (w + L".old").c_str(), MOVEFILE_REPLACE_EXISTING);
@@ -311,7 +312,7 @@ namespace FlowLog
 			if (Written()) return;
 			Written() = true;
 			const wchar_t* wp = detail::WidePath();
-			if (!*wp) L().Path(); // make sure a path has been chosen
+			if (!*wp) return; // no log file set: nowhere to write the report
 			HANDLE h = CreateFileW(detail::WidePath(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
 			if (h == INVALID_HANDLE_VALUE) return;
 			char line[600];
@@ -361,7 +362,6 @@ namespace FlowLog
 		CrashAccess::Written() = false;
 		CrashAccess::Veh() = AddVectoredExceptionHandler(1, &CrashAccess::FirstChance);
 		CrashAccess::Previous() = SetUnhandledExceptionFilter(&CrashAccess::Unhandled);
-		(void)Path(); // choose the log file now, so the crash path never has to
 	}
 	inline void Logger::RemoveCrashHandlers()
 	{
@@ -386,7 +386,6 @@ namespace FlowLog
 	}
 	inline std::FILE* Logger::OpenForAppend(const std::string& utf8Path) { return std::fopen(utf8Path.c_str(), "ab"); }
 	inline void Logger::PrepareWidePath() {}
-	inline void Logger::ChooseDefaultPath() { path = "DirectionalPathfinder.log"; }
 	inline void Logger::RotateIfLarge() {}
 	inline void Logger::InstallCrashHandlers() {}
 	inline void Logger::RemoveCrashHandlers() {}

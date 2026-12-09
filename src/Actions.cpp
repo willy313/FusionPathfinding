@@ -406,7 +406,7 @@ void Extension::SetLogFile(const TCHAR* path)
 	const std::string utf8 = path ? DarkEdif::TStringToUTF8(path) : std::string();
 	if (utf8.empty())
 	{
-		FlowLog::Warn("LogPathEmpty", "SetLogFile: the file name is empty, the log stays at %s", FlowLog::Logger::Get().Path().c_str());
+		FlowLog::Warn("LogPathEmpty", "Also write the log to a file: the file name is empty, nothing changed");
 		return;
 	}
 	FlowLog::Logger::Get().SetPath(utf8);
@@ -520,4 +520,13 @@ void Extension::DebugShowObject(RunObject*, int on)
 	(void)on;
 #endif
 	FP_CATCH_VOID("DebugShowObject")
+}
+
+// Empties the log kept in memory (and the last error), so Diagnostics$ starts afresh.
+void Extension::ClearDiagnostics()
+{
+	FlowLog::Mark(FlowLog::C_ClearDiagnostics);
+	FP_TRY
+	FlowLog::Logger::Get().ClearText();
+	FP_CATCH_VOID("ClearDiagnostics")
 }

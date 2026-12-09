@@ -48,6 +48,7 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 	LinkAction(22, RemovePersonalSpace);
 	LinkAction(23, DebugShowMap);
 	LinkAction(24, DebugShowObject);
+	LinkAction(25, ClearDiagnostics);
 
 	LinkCondition(0, PositionIsBlocked);
 	LinkCondition(1, PathBetweenObjectsIsClear);
@@ -71,6 +72,7 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 	LinkExpression(12, LastError);
 	LinkExpression(13, LogPath);
 	LinkExpression(14, HasReached);
+	LinkExpression(15, Diagnostics);
 
 	// Properties set in the Fusion editor
 	const int cell = (std::max)(2, (int)edPtr->Props.GetPropertyNum("Pathfinding resolution: cell size (pixels)"sv));
@@ -284,7 +286,10 @@ static cSurface* DebugBrush(std::unordered_map<std::uint32_t, void*>& brushes, c
 		brush = NewSurface();
 		brush->Create(1, 1, proto);
 		if (brush->IsValid())
-			brush->Fill(c.r, c.g, c.b);
+		{
+			if (!brush->Fill(c.r, c.g, c.b))
+				FlowLog::Error("DebugBrushFill", "Debug drawing: could not colour the image to draw with (display driver %d, image type %d)", (int)driver, (int)type);
+		}
 		else
 		{
 			DeleteSurface(brush);
@@ -295,6 +300,19 @@ static cSurface* DebugBrush(std::unordered_map<std::uint32_t, void*>& brushes, c
 		FlowLog::Warn("DebugBrush", "Debug drawing: could not create an image to draw with (display driver %d)", (int)driver);
 	brushes[key] = brush; // also remembers a failure, so it is not retried every frame
 	return brush;
+}
+
+// In Direct3D modes the game window is a hardware surface, and only BlitEx can draw a stretched image onto it
+// (Stretch fails there). Looked up by ordinal in mmfs2.dll, the way DarkEdif's own Surface code does.
+using DebugBlitExFn = BOOL(__thiscall*)(cSurface* self, cSurface& dest, float dX, float dY, float scaleX, float scaleY,
+	int sX, int sY, int sW, int sH, LPPOINT center, float angle, BlitMode mode, BlitOp op, LPARAM effectParam, ULONG flags);
+static DebugBlitExFn DebugBlitEx()
+{
+	static DebugBlitExFn fn = []() -> DebugBlitExFn {
+		const HMODULE mmfs2 = GetModuleHandle(_T("mmfs2.dll"));
+		return mmfs2 ? reinterpret_cast<DebugBlitExFn>(GetProcAddress(mmfs2, MAKEINTRESOURCEA(849))) : nullptr;
+	}();
+	return fn;
 }
 
 void Extension::DebugFreeBrushes()
@@ -358,6 +376,12 @@ void Extension::DebugDraw()
 		}
 	}
 
+	// Hardware window (Direct3D 9/11): BlitEx. Standard mode: Stretch.
+	const SurfaceDriver driver = (SurfaceDriver)frame->GetDriver();
+	const bool hardware = driver >= SurfaceDriver::Direct3D9 || (SurfaceType)frame->GetType() >= SurfaceType::HWA_Screen;
+	const DebugBlitExFn blitEx = hardware ? DebugBlitEx() : nullptr;
+	if (hardware && !blitEx)
+		FlowLog::Error("DebugNoBlitEx", "Debug drawing: this Fusion runtime has no BlitEx, cannot draw in Direct3D mode");
 	int drawn = 0, failed = 0;
 	for (const FlowPath::DebugFill& f : fills)
 	{
@@ -371,8 +395,18 @@ void Extension::DebugDraw()
 			continue;
 		// BOP_BLEND: dest = (dest * coef + src * (128 - coef)) / 128, so coef 0 is opaque
 		const bool opaque = f.color.a >= 255;
-		if (brush->Stretch(*frame, x0, y0, x1 - x0, y1 - y0, BlitMode::BMODE_OPAQUE,
-			opaque ? BlitOp::BOP_COPY : BlitOp::BOP_BLEND, opaque ? 0 : (LPARAM)(128 - f.color.a * 128 / 255), 0))
+		const BlitOp op = opaque ? BlitOp::BOP_COPY : BlitOp::BOP_BLEND;
+		const LPARAM coef = opaque ? 0 : (LPARAM)(128 - f.color.a * 128 / 255);
+		bool ok;
+		if (blitEx)
+		{
+			POINT center{ 0, 0 }; // with centre (0, 0) the destination point is the top-left corner
+			ok = blitEx(brush, *frame, (float)x0, (float)y0, (float)(x1 - x0), (float)(y1 - y0), 0, 0, 1, 1,
+				&center, 0.f, BlitMode::BMODE_OPAQUE, op, coef, 0) != FALSE;
+		}
+		else
+			ok = brush->Stretch(*frame, x0, y0, x1 - x0, y1 - y0, BlitMode::BMODE_OPAQUE, op, coef, 0) != FALSE;
+		if (ok)
 			++drawn;
 		else
 			++failed;
@@ -380,8 +414,8 @@ void Extension::DebugDraw()
 	if (!debugReported)
 	{
 		debugReported = true;
-		FlowLog::Info("debug drawing: first frame drawn: window %d x %d at (%d, %d), display driver %d, surface type %d, %zu rectangles, %d drawn, %d failed",
-			ww, wh, wx, wy, (int)frame->GetDriver(), (int)frame->GetType(), fills.size(), drawn, failed);
+		FlowLog::Info("debug drawing: first frame: window %d x %d at (%d, %d), display driver %d, surface type %d, %s, %zu rectangles, %d drawn, %d failed",
+			ww, wh, wx, wy, (int)frame->GetDriver(), (int)frame->GetType(), blitEx ? "BlitEx" : "Stretch", fills.size(), drawn, failed);
 	}
 	if (failed)
 		FlowLog::Error("DebugDrawFail", "Debug drawing: %d of %d rectangles could not be drawn (display driver %d)", failed, drawn + failed, (int)frame->GetDriver());

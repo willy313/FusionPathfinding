@@ -114,6 +114,7 @@ public:
 	void RemovePersonalSpace(RunObject* obj);
 	void DebugShowMap(int on);
 	void DebugShowObject(RunObject* obj, int on);
+	void ClearDiagnostics();
 
 	// Conditions
 	bool PositionIsBlocked(int x, int y);
@@ -139,6 +140,7 @@ public:
 	int HasReached(int fixedA, int fixedB, int distance);
 	const TCHAR* LastError();
 	const TCHAR* LogPath();
+	const TCHAR* Diagnostics();
 
 	// Runs every tick of Fusion's runtime, can be toggled off and back on
 	REFLAG Handle();

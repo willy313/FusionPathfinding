@@ -146,8 +146,12 @@
 				],
 				"Separator",
 				[
+					25,
+					"Clear diagnostics"
+				],
+				[
 					20,
-					"Set log file"
+					"Also write the log to a file"
 				]
 			]
 		],
@@ -263,6 +267,10 @@
 			[
 				"Debug",
 				[
+					15,
+					"Diagnostics (state and recent messages)"
+				],
+				[
 					11,
 					"Number of remembered destinations"
 				],
@@ -272,7 +280,7 @@
 				],
 				[
 					13,
-					"Path of the log file"
+					"Path of the log file (empty: none)"
 				]
 			]
 		],
@@ -492,11 +500,11 @@
 				]
 			},
 			{
-				"Title": "Set log file to %0",
+				"Title": "Also write the log to the file %0",
 				"Parameters": [
 					[
 						"Text",
-						"File name or path of the log file"
+						"File name or path of the log file (e.g. Appdir$ + \"pathfinder.log\")"
 					]
 				]
 			},
@@ -533,6 +541,9 @@
 						"1 = show, 0 = hide"
 					]
 				]
+			},
+			{
+				"Title": "Debug: clear the diagnostics"
 			}
 		],
 		"Conditions": [
@@ -829,6 +840,10 @@
 						"Distance in pixels that counts as reached"
 					]
 				]
+			},
+			{
+				"Title": "Diagnostics$(",
+				"Returns": "Text"
 			}
 		],
 		"Properties": [

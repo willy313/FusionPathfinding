@@ -230,7 +230,31 @@ const TCHAR* Extension::LastError()
 	return Runtime.CopyString(DarkEdif::UTF8ToTString(FlowLog::Logger::Get().LastError()).c_str());
 }
 
-// Where the log file is.
+// The current state in a few lines, then the most recent log messages (oldest first). For a String object.
+const TCHAR* Extension::Diagnostics()
+{
+	FlowLog::Mark(FlowLog::C_Text);
+	std::string text;
+	FP_TRY
+	sys.grid.Refresh();
+	int obstacleCells = 0;
+	for (const std::uint8_t r : sys.grid.raw) obstacleCells += r ? 1 : 0;
+	char line[400];
+	std::snprintf(line, sizeof line,
+		"Map: %d x %d cells of %.0f px, %d cells hold obstacles, %d objects added as obstacles, %d areas to avoid\r\n"
+		"Pathfinders: size %d%%, %d object types with personal space, %d remembered destinations\r\n"
+		"Debug drawing: map %s, %d object types shown\r\n"
+		"Log file: %s\r\n----\r\n",
+		sys.grid.width, sys.grid.height, sys.grid.cellSize, obstacleCells, (int)objectObstacles.size(), (int)sys.grid.zones.size(),
+		sizePercent, (int)avoidGroups.size(), (int)sys.fields.size(),
+		debugShowMap ? "on" : "off", (int)debugObjects.size(),
+		FlowLog::Logger::Get().Path().empty() ? "none" : FlowLog::Logger::Get().Path().c_str());
+	text = line + FlowLog::Logger::Get().Text(40);
+	FP_CATCH("Diagnostics", Runtime.CopyString(_T("")))
+	return Runtime.CopyString(DarkEdif::UTF8ToTString(text).c_str());
+}
+
+// Where the log file is (empty: no file is written).
 const TCHAR* Extension::LogPath()
 {
 	return Runtime.CopyString(DarkEdif::UTF8ToTString(FlowLog::Logger::Get().Path()).c_str());

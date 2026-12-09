@@ -102,6 +102,8 @@ The same pictures can be saved as transparent PNG files with **Save image of the
 - **Walls from backdrops set to Obstacle do not need to be added again** unless the frame changes.
 
 ## Troubleshooting
+**Diagnostics:** put `Diagnostics$("Directional pathfinder")` in a String object (e.g. *Always: String : Change alterable text to Diagnostics$(...)*). It shows the map size, how many cells hold obstacles, the debug drawing state, and the extension's most recent messages and warnings. `Debug: clear the diagnostics` empties the messages. Nothing is written to disk unless you use *Also write the log to a file*.
+
 Show these in a String or Counter object for the object you are testing:
 - `HasPath("Directional pathfinder", Fixed("Enemy"), Fixed("Player"))`: 0 means the extension sees no route (walls, or a gap too narrow for the object).
 - `ObstacleCells("Directional pathfinder")`: roughly the number of cells your walls cover. Far too many or too few points at the obstacle import.

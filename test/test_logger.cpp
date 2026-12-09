@@ -20,6 +20,17 @@ int main()
 	const char* path = "/tmp/fp_logger_test.log";
 	std::remove(path);
 	Logger& L = Logger::Get();
+
+	// Without a log file the log is only kept in memory, for the Diagnostics$ expression
+	Info("in memory only %d", 1);
+	CHECK(L.Text(10).find("INFO  in memory only 1\r\n") != std::string::npos, "the log is kept in memory, one line each, Windows line breaks");
+	CHECK(L.Path().empty() && Slurp(path).empty(), "no file is written unless a log file has been set");
+	for (int i = 0; i < 300; ++i) Info("line %d", i);
+	CHECK(L.Text(1000).find("line 299") != std::string::npos && L.Text(1000).find("line 99\r") == std::string::npos, "only the most recent lines are kept");
+	CHECK(Count(L.Text(3), "\r\n") == 3, "the text can be limited to the last few lines");
+	L.ClearText();
+	CHECK(L.Text(10).empty(), "the log can be cleared");
+
 	L.SetPath(path);
 
 	L.BeginSession("test session");
