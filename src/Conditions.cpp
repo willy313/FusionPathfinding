@@ -52,7 +52,7 @@ bool Extension::EvaluateObjects(int objectListA, int objectListB, int distance, 
 		seen = true;
 		const float ax = (float)ho->get_X(), ay = (float)ho->get_Y(), radius = PathRadius(ho, sizePercent);
 		const bool ok = reachedMode ? ReachedDestination(ho->GetFixedValue(), ax, ay, radius, fixedB, bx, by, distance)
-		                            : sys.Query(ax, ay, bx, by, radius).Clear();
+		                            : sys.Query(ax, ay, bx, by, radius, fixedB).Clear();
 		if (any && ok) return true;   // one is enough
 		if (!any && !ok) return false; // one failure is enough
 	}
@@ -118,8 +118,9 @@ bool Extension::ObjectHasClearPath(int objectListA, int objectListB)
 	if (!target)
 		return PickObjects(objectListA, [](HeaderObject*) { return false; });
 	const float bx = (float)target->get_X(), by = (float)target->get_Y();
+	const int fixedB = target->GetFixedValue();
 	return PickObjects(objectListA, [&](HeaderObject* ho) {
-		return sys.Query((float)ho->get_X(), (float)ho->get_Y(), bx, by, PathRadius(ho, sizePercent)).Clear();
+		return sys.Query((float)ho->get_X(), (float)ho->get_Y(), bx, by, PathRadius(ho, sizePercent), fixedB).Clear();
 	});
 #else
 	(void)objectListA; (void)objectListB;
@@ -193,4 +194,14 @@ bool Extension::PathBetweenPositionsIsClear(int ax, int ay, int bx, int by, int 
 	FP_TRY
 	return sys.Query((float)ax, (float)ay, (float)bx, (float)by, (float)(std::max)(radius, 0)).Clear();
 	FP_CATCH("PathBetweenPositionsIsClear", false)
+}
+
+// Nothing on the map stands between the two positions: no obstacle cell on the straight line between them. Checked
+// on the map's cells, so it is as fine as the cell size. Positions outside the map are never in sight.
+bool Extension::LineOfSightBetweenPositions(int x1, int y1, int x2, int y2)
+{
+	FlowLog::Mark(FlowLog::C_CondLineOfSight, x1, y1, (float)x2, (float)y2);
+	FP_TRY
+	return sys.LineOfSight((float)x1, (float)y1, (float)x2, (float)y2);
+	FP_CATCH("LineOfSightBetweenPositions", false)
 }

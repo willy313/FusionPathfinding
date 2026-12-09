@@ -19,6 +19,7 @@ jobs:
           g++ -std=c++17 -O2 test/test_flowfield.cpp -o /tmp/test_flowfield && /tmp/test_flowfield
           g++ -std=c++17 -O2 test/test_body.cpp -o /tmp/test_body && /tmp/test_body
           g++ -std=c++17 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all test/test_stress.cpp -o /tmp/test_stress && /tmp/test_stress
+          g++ -std=c++17 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all test/test_features.cpp -o /tmp/test_features && /tmp/test_features
           g++ -std=c++17 -O2 test/test_logger.cpp -o /tmp/test_logger && /tmp/test_logger
 
   build:

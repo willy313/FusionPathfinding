@@ -75,7 +75,7 @@ const std::vector<char>& Extension::ReachedSet(int fixedB, float bx, float by, i
 		for (std::size_t i = 0; i < count; ++i)
 		{
 			const FlowPath::Agent& a = sys.crowd.agents[i];
-			const FlowPath::Sample s = sys.Query(a.x, a.y, bx, by, a.pathR);
+			const FlowPath::Sample s = sys.Query(a.x, a.y, bx, by, a.pathR, fixedB);
 			core[i] = (s.reachable && s.distance <= (float)distance) ? 1 : 0;
 		}
 		reachCache.reached = sys.crowd.ReachedByClump(core);
@@ -95,7 +95,7 @@ bool Extension::ReachedDestination(int fixedA, float ax, float ay, float aRadius
 			return set[idx] != 0;
 	}
 	// Not part of a crowd: judged on its own
-	const FlowPath::Sample s = sys.Query(ax, ay, bx, by, aRadius);
+	const FlowPath::Sample s = sys.Query(ax, ay, bx, by, aRadius, fixedB);
 	return s.reachable && s.distance <= (float)distance;
 }
 
@@ -124,24 +124,28 @@ float Extension::Direction(int fixedA, int fixedB, int directions)
 	int currentDir = -1;
 	if (!Resolve(fixedA, ax, ay, ar, &currentDir) || !Resolve(fixedB, bx, by, br))
 		return -1.f;
+	return SteerDirection(fixedA, ax, ay, ar, currentDir, sys.Query(ax, ay, bx, by, ar, fixedB), directions);
+	FP_CATCH("Direction", -1.f)
+}
 
-	FlowPath::Sample sample = sys.Query(ax, ay, bx, by, ar);
+// Shared by the object expressions that give a direction (Direction, DirectionToNearest, FleeDirection).
+float Extension::SteerDirection(int fixedA, float ax, float ay, float aRadius, int currentDir, FlowPath::Sample sample, int directions)
+{
 	// Keep distance from the other objects of the crowd (the object asking is excluded), without being pushed into
 	// walls. A mover that has no path at all is still pushed apart from its neighbours, so they don't stack up.
 	if (const FlowPath::Agent* self = sys.crowd.Find(fixedA))
 	{
 		const FlowPath::Vec2 push = sys.crowd.Separation(*self);
 		if (!FlowPath::SeparateWithoutPath(sample, push))
-			FlowPath::ApplyCrowd(sys.map, ar, ax, ay, sample, push);
+			FlowPath::ApplyCrowd(sys.map, aRadius, ax, ay, sample, push);
 	}
 	const float result = FlowPath::FormatDirection(sample, directions);
 	if (result >= 0.f || currentDir < 0)
 		return result;
 
-	// No path, or already arrived: hand back the object's own current direction, so it keeps its heading
+	// No path, already arrived, or safe: hand back the object's own current direction, so it keeps its heading
 	// instead of receiving an invalid value. (Use HasPath / PathDistance if you need to react to these cases.)
 	return (directions <= 1 || directions >= 360) ? (float)currentDir * 11.25f : (float)currentDir;
-	FP_CATCH("Direction", -1.f)
 }
 
 float Extension::DirectionAt(float ax, float ay, float bx, float by, float radius, int directions)
@@ -161,7 +165,7 @@ float Extension::PathDistance(int fixedA, int fixedB)
 	float ax, ay, ar, bx, by, br;
 	if (!Resolve(fixedA, ax, ay, ar) || !Resolve(fixedB, bx, by, br))
 		return -1.f;
-	const FlowPath::Sample s = sys.Query(ax, ay, bx, by, ar);
+	const FlowPath::Sample s = sys.Query(ax, ay, bx, by, ar, fixedB);
 	return s.reachable ? s.distance : -1.f;
 	FP_CATCH("PathDistance", -1.f)
 }
@@ -184,7 +188,7 @@ int Extension::HasPath(int fixedA, int fixedB)
 	float ax, ay, ar, bx, by, br;
 	if (!Resolve(fixedA, ax, ay, ar) || !Resolve(fixedB, bx, by, br))
 		return 0;
-	return sys.Query(ax, ay, bx, by, ar).Clear() ? 1 : 0;
+	return sys.Query(ax, ay, bx, by, ar, fixedB).Clear() ? 1 : 0;
 	FP_CATCH("HasPath", 0)
 }
 
@@ -194,6 +198,139 @@ int Extension::HasPathAt(float ax, float ay, float bx, float by, float radius)
 	FP_TRY
 	return sys.Query(ax, ay, bx, by, radius).Clear() ? 1 : 0;
 	FP_CATCH("HasPathAt", 0)
+}
+
+// ---- Nearest of several destinations ------------------------------------------------------------------------------
+// One field leads to every instance of the target object at once, so each object heads for whichever is nearest by
+// path. Pass the Fixed value of any instance: it stands for all instances of that object. The field is shared by
+// every object of the same size and recalculated when an instance is created, destroyed or moves to another cell.
+
+const std::vector<FlowPath::Target>* Extension::InstancesOf(int fixedValue, int& groupId)
+{
+#ifdef _WIN32
+	if (fixedValue == 0 || fixedValue == -1)
+	{
+		FlowLog::Warn("NearestInvalid", "Fixed value %d is not an object: give the Fixed value of any instance of the objects to look for", fixedValue);
+		return nullptr;
+	}
+	auto ro = Runtime.RunObjPtrFromFixed(fixedValue);
+	HeaderObject* const any = ro ? ro->get_rHo() : nullptr;
+	if (!any)
+	{
+		FlowLog::Warn("NearestGone", "Fixed value %d could not be turned into an object: it has been destroyed, or does not exist yet", fixedValue);
+		return nullptr;
+	}
+	objInfoList* const type = any->get_OiList();
+	const short oi = any->get_Oi();
+	groupId = oi;
+	if (instanceListsTick != sys.tick)
+	{
+		instanceLists.clear();
+		instanceListsTick = sys.tick;
+	}
+	for (const InstanceList& l : instanceLists)
+		if (l.oi == oi)
+			return &l.targets;
+
+	// Every instance of the type, picked or not: from the type's first instance along the chain of the next ones
+	InstanceList list;
+	list.oi = oi;
+	int guard = 0;
+	for (short n = type ? type->get_Object() : (short)-1; n >= 0 && guard < 100000; ++guard)
+	{
+		auto obj = rhPtr->GetObjectListOblOffsetByIndex((std::size_t)n);
+		HeaderObject* const ho = obj ? obj->get_rHo() : nullptr;
+		if (!ho)
+			break;
+		FlowPath::Target t;
+		t.id = ho->GetFixedValue();
+		t.x = (float)ho->get_X();
+		t.y = (float)ho->get_Y();
+		list.targets.push_back(t);
+		n = ho->get_NumNext();
+	}
+	instanceLists.push_back(std::move(list));
+	return &instanceLists.back().targets;
+#else
+	(void)fixedValue; (void)groupId;
+	return nullptr;
+#endif
+}
+
+// Shared by the three "nearest" expressions: asking all three for the same objects in one frame costs one lookup each.
+FlowPath::Sample Extension::AskNearest(int fixedA, int fixedAnyTarget, float& ax, float& ay, float& aRadius, int* currentDirection, int* nearestId)
+{
+	if (nearestId)
+		*nearestId = FlowPath::System::NoTarget;
+	int group = 0;
+	if (!Resolve(fixedA, ax, ay, aRadius, currentDirection))
+		return FlowPath::Sample();
+	const std::vector<FlowPath::Target>* const targets = InstancesOf(fixedAnyTarget, group);
+	if (!targets)
+		return FlowPath::Sample();
+	return sys.QueryNearest(ax, ay, aRadius, group, *targets, nearestId);
+}
+
+float Extension::DirectionToNearest(int fixedA, int fixedAnyTarget, int directions)
+{
+	FlowLog::Mark(FlowLog::C_DirectionToNearest, fixedA, fixedAnyTarget, (float)directions);
+	FP_TRY
+	float ax, ay, ar;
+	int currentDir = -1;
+	const FlowPath::Sample s = AskNearest(fixedA, fixedAnyTarget, ax, ay, ar, &currentDir, nullptr);
+	if (!s.reachable && currentDir < 0)
+		return -1.f;
+	return SteerDirection(fixedA, ax, ay, ar, currentDir, s, directions);
+	FP_CATCH("DirectionToNearest", -1.f)
+}
+
+// The path length to the nearest instance, or -1 if none can be reached.
+float Extension::DistanceToNearest(int fixedA, int fixedAnyTarget)
+{
+	FlowLog::Mark(FlowLog::C_DistanceToNearest, fixedA, fixedAnyTarget);
+	FP_TRY
+	float ax, ay, ar;
+	const FlowPath::Sample s = AskNearest(fixedA, fixedAnyTarget, ax, ay, ar, nullptr, nullptr);
+	return s.reachable ? s.distance : -1.f;
+	FP_CATCH("DistanceToNearest", -1.f)
+}
+
+// The Fixed value of the nearest instance (by path), or -1 if none can be reached.
+int Extension::NearestTarget(int fixedA, int fixedAnyTarget)
+{
+	FlowLog::Mark(FlowLog::C_NearestTarget, fixedA, fixedAnyTarget);
+	FP_TRY
+	float ax, ay, ar;
+	int id = FlowPath::System::NoTarget;
+	AskNearest(fixedA, fixedAnyTarget, ax, ay, ar, nullptr, &id);
+	return id != FlowPath::System::NoTarget ? id : -1;
+	FP_CATCH("NearestTarget", -1)
+}
+
+// ---- Fleeing --------------------------------------------------------------------------------------------------------
+// The direction away from a threat along real paths, avoiding dead ends (see System::QueryFlee in FlowField.hpp).
+// Once the object is safeDistance pixels from the threat by path, it is safe: FleeDirection then gives the object's
+// own current direction (like Direction once there), FleeDirectionAt gives -1. stretch: 1 = straight away from the
+// threat, even into a corner; 1.5 to 2 = willing to slip past the threat to reach better escape routes.
+
+float Extension::FleeDirection(int fixedA, int fixedThreat, int safeDistance, float stretch, int directions)
+{
+	FlowLog::Mark(FlowLog::C_FleeDirection, fixedA, fixedThreat, (float)safeDistance, stretch);
+	FP_TRY
+	float ax, ay, ar, tx, ty, tr;
+	int currentDir = -1;
+	if (!Resolve(fixedA, ax, ay, ar, &currentDir) || !Resolve(fixedThreat, tx, ty, tr))
+		return -1.f;
+	return SteerDirection(fixedA, ax, ay, ar, currentDir, sys.QueryFlee(ax, ay, tx, ty, ar, (float)safeDistance, stretch, fixedThreat), directions);
+	FP_CATCH("FleeDirection", -1.f)
+}
+
+float Extension::FleeDirectionAt(float x, float y, float threatX, float threatY, float radius, int safeDistance, float stretch, int directions)
+{
+	FlowLog::Mark(FlowLog::C_FleeDirectionAt, (int)x, (int)y, threatX, threatY);
+	FP_TRY
+	return FlowPath::FormatDirection(sys.QueryFlee(x, y, threatX, threatY, radius, (float)safeDistance, stretch), directions);
+	FP_CATCH("FleeDirectionAt", -1.f)
 }
 
 // ---- Map information (handy for checking that the map looks the way you expect) ----------------------------------
@@ -243,17 +380,24 @@ const TCHAR* Extension::Diagnostics()
 	else
 		std::snprintf(backdrops, sizeof backdrops, "read %d times; last time %d of %d cells held an obstacle (%s)",
 			b.count, b.obstacles, b.cells, b.layer < 0 ? "all layers" : ("layer " + std::to_string(b.layer + 1)).c_str());
+	char chase[40], cells[60];
+	if (sys.maxChaseDistance > 0.f) std::snprintf(chase, sizeof chase, "%.0f px", sys.maxChaseDistance);
+	else std::snprintf(chase, sizeof chase, "no limit");
+	if (sys.cellsPerFrame > 0) std::snprintf(cells, sizeof cells, "at most %zu cells per frame", sys.cellsPerFrame);
+	else std::snprintf(cells, sizeof cells, "no limit on cells per frame");
 	const std::string& logPath = FlowLog::Logger::Get().Path();
 	char line[1600];
 	std::snprintf(line, sizeof line,
 		"Map: %d x %d cells of %.0f px, %d cells hold obstacles, %d objects added as obstacles, %d areas to avoid\r\n"
 		"Backdrops: %s\r\n"
 		"Pathfinders: size %d%%, %d object types with personal space, %d remembered destinations\r\n"
+		"Performance: destination precision %d, moving targets followed every %d frames, chase distance %s, %s\r\n"
 		"Debug drawing: map %s, %d object types shown, drawing with: %s\r\n"
 		"Log file: %s\r\n----\r\n",
 		sys.map.width, sys.map.height, sys.map.cellSize, ObstacleCells(), (int)objectObstacles.size(), (int)sys.map.areas.size(),
 		backdrops,
 		sizePercent, (int)avoidGroups.size(), (int)sys.fields.size(),
+		sys.precision, sys.followEvery, chase, cells,
 		debugShowMap ? "on" : "off", (int)debugObjects.size(), debugMethodName,
 		logPath.empty() ? "none (kept in memory only)" : logPath.c_str());
 	text = line + FlowLog::Logger::Get().Text(40);

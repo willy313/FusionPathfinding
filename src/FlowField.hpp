@@ -2,7 +2,7 @@
 // Directional pathfinder: the pathfinding itself, in plain C++ without Fusion, so it can be tested on its own.
 //
 //  PathMap.hpp        the map: cells, obstacles (backdrops and objects), areas to avoid
-//  PathField.hpp      a path field: the way to one destination from everywhere, for one object size
+//  PathField.hpp      a path field: the way to a destination from everywhere, for one object size
 //  Crowd.hpp          personal space: objects keeping their distance from each other
 //  DebugPictures.hpp  pictures of the map for the debug actions and the on-screen drawing
 //  FlowField.hpp      (this file) System: remembers path fields and answers "which way from A to B?"
@@ -16,6 +16,11 @@
 //    for the same destination cell with the same size class reads the same field. Fields nobody asks for any more
 //    are forgotten after a while (the "remembered destinations").
 //  - When the map changes, a field is recalculated the next time it is asked for, not before.
+//  - Besides "to this destination", a field can lead to the nearest of several destinations (QueryNearest), or
+//    away from a threat (QueryFlee).
+//  - Performance settings: destination precision groups nearby destination cells into blocks, so a moving target
+//    needs a new field less often; "follow every N frames" keeps a moving target's field for a few frames; a chase
+//    range stops fields from growing farther than needed.
 
 #include "PathMap.hpp"
 #include "PathField.hpp"
@@ -24,17 +29,51 @@
 
 namespace FlowPath
 {
+	// Identifies a remembered field: what it leads to, for which size class, and with which limits.
+	struct FieldKey
+	{
+		FieldKind kind = FieldKind::Single;
+		int cls = 0;       // size class (see System::SizeClass)
+		int x = 0, y = 0;  // Single: the destination cell; Flee: the threat's cell; Nearest: the group's id, 0
+		int range = 0;     // Single and Nearest: chase range in cells; Flee: safe distance in cells (0 = no limit)
+		int extra = 0;     // Flee: the stretch, in hundredths
+		bool operator==(const FieldKey& o) const
+		{
+			return kind == o.kind && cls == o.cls && x == o.x && y == o.y && range == o.range && extra == o.extra;
+		}
+	};
+	struct FieldKeyHash
+	{
+		std::size_t operator()(const FieldKey& k) const
+		{
+			std::uint64_t h = (std::uint64_t)k.kind;
+			const auto mix = [&h](int v) { h ^= (std::uint64_t)(std::uint32_t)v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2); };
+			mix(k.cls); mix(k.x); mix(k.y); mix(k.range); mix(k.extra);
+			return (std::size_t)h;
+		}
+	};
+
+	// One of several destinations, for QueryNearest: an id (the object's Fixed value) and its position.
+	struct Target { int id = 0; float x = 0.f, y = 0.f; };
+
 	class System
 	{
 	public:
+		static constexpr int NoTarget = 0;     // "no object": the target is just a position
+
 		Map map;
 		Crowd crowd;                           // objects with personal space (refreshed every frame by the extension)
-		std::unordered_map<std::uint64_t, Field> fields; // remembered destinations: one field per destination cell and size class
+		std::unordered_map<FieldKey, Field, FieldKeyHash> fields; // the remembered destinations
 		std::uint64_t tick = 0;                // frames counted by Update()
 		std::size_t maxFields = 0;             // how many fields to remember; 0 = as many as fit in memoryBudget. The least recently used go first
 		std::size_t memoryBudget = 64u << 20;  // bytes the remembered fields may use when maxFields is 0
 		std::uint64_t idleTicks = 600;         // fields nobody asked for in this many frames are forgotten
 		std::size_t cellsPerFrame = 0;         // 0 = calculate a field completely the moment it is asked for
+
+		// Performance settings (the extension's properties). The defaults change nothing.
+		int precision = 1;            // destination precision: destinations are grouped into blocks of this many cells
+		int followEvery = 1;          // a moving target is followed to a new cell at most every this many frames
+		float maxChaseDistance = 0.f; // pixels: paths are only worked out this far from the destination (0 = no limit)
 
 		// Rounds a radius up to a size class so objects of mixed sizes share fields. Radii larger than the map are
 		// all the same (nothing fits), and a radius that is not a number counts as 0.
@@ -50,25 +89,110 @@ namespace FlowPath
 		// cellsPerFrame == 0 it is complete when this returns; otherwise it may still be being calculated.
 		Field* Acquire(float tx, float ty, float radiusPx)
 		{
-			std::uint64_t key; int cls;
-			return Find(SafeCoordinate(tx), SafeCoordinate(ty), radiusPx, key, cls);
+			map.Refresh();
+			int cls; float snapped;
+			SizeClass(radiusPx, cls, snapped);
+			const FieldKey key = SingleKey(SafeCoordinate(tx), SafeCoordinate(ty), cls, NoTarget);
+			Field& f = Get(key, snapped);
+			Build(f);
+			return &f;
 		}
 
-		// Which way (and how far) from A to B for an object of the given radius. Positions that are not a number get
-		// no path. Asking the same question twice in one frame (HasPath, then Direction, ...) costs only once.
-		Sample Query(float ax, float ay, float bx, float by, float radiusPx)
+		// Which way (and how far) from A to B for an object of the given radius. targetId names the object at B (its
+		// Fixed value), so that "update moving targets every N frames" can follow it; NoTarget for a plain position.
+		// Positions that are not a number get no path. Asking the same question twice in one frame (HasPath, then
+		// Direction, ...) costs only once.
+		Sample Query(float ax, float ay, float bx, float by, float radiusPx, int targetId = NoTarget)
 		{
 			if (std::isnan(ax) || std::isnan(ay) || std::isnan(bx) || std::isnan(by)) return Sample();
 			ax = SafeCoordinate(ax); ay = SafeCoordinate(ay); bx = SafeCoordinate(bx); by = SafeCoordinate(by);
 			if (!(radiusPx > 0.f)) radiusPx = 0.f;
 			map.Refresh();
-			if (last.valid && last.tick == tick && last.mapVersion == map.version && last.cellsPerFrame == cellsPerFrame &&
-				last.ax == ax && last.ay == ay && last.bx == bx && last.by == by && last.radius == radiusPx)
-				return last.answer;
+			const LastQuestion q = { true, ax, ay, bx, by, radiusPx, targetId, tick, map.version, Settings(), Sample() };
+			if (last.Same(q)) return last.answer;
+			last = q;
+			last.answer = AskSingle(ax, ay, bx, by, radiusPx, targetId);
+			return last.answer;
+		}
 
-			const Sample answer = Ask(ax, ay, bx, by, radiusPx);
-			last = { true, ax, ay, bx, by, radiusPx, tick, map.version, cellsPerFrame, answer };
-			return answer;
+		// Which way from A to the nearest of several destinations (by path) for an object of the given radius.
+		// groupId names the set of destinations (the extension uses the object type): every object of the same size
+		// heading for the same group shares one field. nearestId receives the id of the destination it leads to
+		// (NoTarget if none can be reached).
+		Sample QueryNearest(float ax, float ay, float radiusPx, int groupId, const std::vector<Target>& targets, int* nearestId = nullptr)
+		{
+			if (nearestId) *nearestId = NoTarget;
+			if (std::isnan(ax) || std::isnan(ay)) return Sample();
+			ax = SafeCoordinate(ax); ay = SafeCoordinate(ay);
+			if (!(radiusPx > 0.f)) radiusPx = 0.f;
+			map.Refresh();
+			int cls; float snapped;
+			SizeClass(radiusPx, cls, snapped);
+			FieldKey key; key.kind = FieldKind::Nearest; key.cls = cls; key.x = groupId; key.range = ChaseRange();
+			Field& f = Get(key, snapped);
+			HandOverSeeds(f, targets);
+			Build(f);
+			if (!f.ready) return Sample(); // (a nearest field answers from its previous build while it is rebuilt)
+
+			const int label = OwnerAt(f, ax, ay);
+			const Aim aim = NearestAim(f, label, targets);
+			const Sample s = SampleField(map, f, ax, ay, aim, Approach());
+			if (nearestId && s.reachable && label >= 0) *nearestId = f.seedIds[label];
+			return s;
+		}
+
+		// Which way to run from a threat at (tx, ty) for an object of the given radius at (ax, ay), along real paths
+		// (see "Flee fields" below). Once the object is safeDistance pixels from the threat by path (or the threat
+		// cannot reach it at all), it is safe: the answer then has no direction and atTarget set. safeDistance <= 0
+		// means: as far away as possible. stretch (1 to 10) is how willing the object is to slip past the threat to
+		// reach better places: 1 = straight away from it, even into a corner; 1.5 to 2 = breaks out sideways. The
+		// answer's distance is the threat's distance to the object by path.
+		Sample QueryFlee(float ax, float ay, float tx, float ty, float radiusPx, float safeDistance, float stretch, int threatId = NoTarget)
+		{
+			if (std::isnan(ax) || std::isnan(ay) || std::isnan(tx) || std::isnan(ty)) return Sample();
+			ax = SafeCoordinate(ax); ay = SafeCoordinate(ay); tx = SafeCoordinate(tx); ty = SafeCoordinate(ty);
+			if (!(radiusPx > 0.f)) radiusPx = 0.f;
+			const float safe = (std::isfinite(safeDistance) && safeDistance > 0.f) ? safeDistance : 0.f;
+			const float k = std::isfinite(stretch) ? (std::min)((std::max)(stretch, 1.f), 10.f) : 1.f;
+			map.Refresh();
+			int cls; float snapped;
+			SizeClass(radiusPx, cls, snapped);
+			const int safeCells = safe > 0.f ? (int)(std::min)(std::ceil(safe / map.cellSize), 1.0e7f) : 0;
+
+			// The threat's own field, out to a little beyond the safe distance
+			FieldKey threatKey = SingleKey(tx, ty, cls, threatId);
+			threatKey.range = safeCells > 0 ? safeCells + 2 + (precision > 1 ? precision : 0) : 0;
+			Field& threat = Get(threatKey, snapped);
+			Build(threat);
+			// ... and the flee field made from it
+			FieldKey fleeKey = threatKey;
+			fleeKey.kind = FieldKind::Flee; fleeKey.range = safeCells; fleeKey.extra = (int)std::lround(k * 100.f);
+			Field& flee = Get(fleeKey, snapped, &threat);
+			PrepareFlee(flee, threat, (float)safeCells, k);
+			Build(flee);
+
+			const Field* const t = Ready(threatKey, threat);
+			if (!t) return Sample();
+			const Sample fromThreat = SampleField(map, *t, ax, ay, Aim());
+			if (!fromThreat.reachable || (safe > 0.f && fromThreat.distance >= safe))
+			{
+				Sample s; // safe
+				s.reachable = true; s.atTarget = true; s.distance = fromThreat.distance;
+				return s;
+			}
+			const Field* const fl = Ready(fleeKey, flee);
+			if (!fl) return Sample();
+			Sample s = SampleField(map, *fl, ax, ay, Aim());
+			s.distance = fromThreat.distance;
+			s.atTarget = s.reachable && s.vec.x == 0.f && s.vec.y == 0.f; // nowhere better to go: cornered, or settled
+			return s;
+		}
+
+		// Whether nothing on the map stands between two positions (see LineIsClear in PathMap.hpp).
+		bool LineOfSight(float x0, float y0, float x1, float y1)
+		{
+			map.Refresh();
+			return FlowPath::LineOfSight(map, x0, y0, x1, y1);
 		}
 
 		// How many fields may be remembered for the current map.
@@ -87,6 +211,9 @@ namespace FlowPath
 			map.Refresh();
 			for (auto it = fields.begin(); it != fields.end();)
 				it = (tick - it->second.lastUsed > idleTicks) ? fields.erase(it) : std::next(it);
+			lastField = nullptr;
+			for (auto it = follows.begin(); it != follows.end();)
+				it = (tick - it->second.used > idleTicks) ? follows.erase(it) : std::next(it);
 			if (cellsPerFrame == 0)
 				return; // fields are calculated in full when they are asked for
 
@@ -106,72 +233,283 @@ namespace FlowPath
 		{
 			map.Resize(w, h, cell, ox, oy);
 			fields.clear();
+			lastField = nullptr;
 			lastReady.clear();
+			lastRecorded = FieldKey();
+			follows.clear();
 			last.valid = false;
 		}
 
 	private:
-		std::unordered_map<int, std::uint64_t> lastReady; // size class -> key of the field last answered from
+		// The field key with x and y left out, so the previous field of the same kind can stand in while a new one
+		// is calculated over several frames
+		std::unordered_map<FieldKey, FieldKey, FieldKeyHash> lastReady;
+		FieldKey lastRecorded;
+		Field* lastField = nullptr;            // the field Get() returned last (forgotten whenever a field is)
+		FieldKey lastFieldKey;
+		// "Update moving targets every N frames": per target object and size class, the cell its path currently leads to
+		struct Follow { int cx = 0, cy = 0; std::uint64_t switched = 0, used = 0; };
+		std::unordered_map<std::uint64_t, Follow> follows;
+
+		struct SettingValues
+		{
+			std::size_t cellsPerFrame; int precision, followEvery; float maxChase;
+			bool operator==(const SettingValues& o) const
+			{
+				return cellsPerFrame == o.cellsPerFrame && precision == o.precision && followEvery == o.followEvery && maxChase == o.maxChase;
+			}
+		};
+		SettingValues Settings() const { return { cellsPerFrame, precision, followEvery, maxChaseDistance }; }
 		struct LastQuestion
 		{
 			bool valid = false;
 			float ax = 0.f, ay = 0.f, bx = 0.f, by = 0.f, radius = 0.f;
+			int targetId = NoTarget;
 			std::uint64_t tick = 0;
 			std::uint32_t mapVersion = 0;
-			std::size_t cellsPerFrame = 0;
+			SettingValues settings = {};
 			Sample answer;
+			bool Same(const LastQuestion& q) const
+			{
+				return valid && q.valid && tick == q.tick && mapVersion == q.mapVersion && settings == q.settings &&
+					ax == q.ax && ay == q.ay && bx == q.bx && by == q.by && radius == q.radius && targetId == q.targetId;
+			}
 		} last;
 
-		Sample Ask(float ax, float ay, float bx, float by, float radiusPx)
+		int Precision() const { return (std::min)((std::max)(precision, 1), 64); }
+		// Chase range in cells (0 = no limit). With destination precision, fields grow from the middle of a block,
+		// so the range is a block longer.
+		int ChaseRange() const
 		{
-			std::uint64_t key; int cls;
-			Field* const f = Find(bx, by, radiusPx, key, cls);
-			if (f->ready)
+			if (!(maxChaseDistance > 0.f)) return 0;
+			const int p = Precision();
+			return (int)(std::min)(std::ceil(maxChaseDistance / map.cellSize), 1.0e7f) + (p > 1 ? p : 0);
+		}
+		// With destination precision: how close to the destination a mover goes straight for it (pixels; 0 = off)
+		float Approach() const { const int p = Precision(); return p > 1 ? (p + 1) * map.cellSize : 0.f; }
+
+		int ClampX(int cx) const { return (std::min)((std::max)(cx, 0), map.width - 1); }
+		int ClampY(int cy) const { return (std::min)((std::max)(cy, 0), map.height - 1); }
+		// Destination precision: the middle cell of the block of cells holding c
+		int Snap(int c, int size) const { const int p = Precision(); return p > 1 ? (std::min)(c / p * p + p / 2, size - 1) : c; }
+
+		// The cell a field for a destination at (x, y) grows from: the destination's cell, grouped into blocks by
+		// destination precision, and (for a target object with "update every N frames") the cell it was in up to N
+		// frames ago.
+		FieldKey SingleKey(float x, float y, int cls, int targetId)
+		{
+			int cx = Snap(ClampX(map.CellX(x)), map.width), cy = Snap(ClampY(map.CellY(y)), map.height);
+			if (targetId != NoTarget && followEvery > 1)
 			{
-				lastReady[cls] = key;
-				return SampleField(map, *f, ax, ay, bx, by);
+				const std::uint64_t id = ((std::uint64_t)(std::uint32_t)targetId << 32) | (std::uint32_t)cls;
+				const auto found = follows.find(id);
+				if (found == follows.end()) follows[id] = { cx, cy, tick, tick };
+				else
+				{
+					Follow& fl = found->second;
+					if ((fl.cx != cx || fl.cy != cy) && tick - fl.switched >= (std::uint64_t)followEvery)
+					{
+						fl.cx = cx; fl.cy = cy; fl.switched = tick;
+					}
+					fl.used = tick;
+					cx = fl.cx; cy = fl.cy;
+				}
 			}
-			// Still being calculated over several frames (cellsPerFrame): keep steering with the previous field of this
-			// size, a few cells out of date, rather than leaving everybody without a direction.
-			const auto prev = lastReady.find(cls);
-			if (prev != lastReady.end())
-			{
-				const auto old = fields.find(prev->second);
-				if (old != fields.end() && old->second.ready)
-					return SampleField(map, old->second, ax, ay, bx, by);
-			}
-			return Sample();
+			FieldKey key; key.kind = FieldKind::Single; key.cls = cls; key.x = cx; key.y = cy; key.range = ChaseRange();
+			return key;
 		}
 
-		Field* Find(float tx, float ty, float radiusPx, std::uint64_t& key, int& cls)
+		// The remembered field for a key, made if it is new. `keep` is never forgotten to make room.
+		Field& Get(const FieldKey& key, float snappedRadius, const Field* keep = nullptr)
 		{
-			map.Refresh();
-			float snapped;
-			SizeClass(radiusPx, cls, snapped);
-			const int cx = (std::min)((std::max)(map.CellX(tx), 0), map.width - 1);
-			const int cy = (std::min)((std::max)(map.CellY(ty), 0), map.height - 1);
-			// cx and cy are below 2^16 (Map::MaxSide), the size class below 2^20
-			key = ((std::uint64_t)cls << 44) | ((std::uint64_t)cy << 22) | (std::uint64_t)cx;
+			if (lastField && key == lastFieldKey) // (the same field is usually asked many times in a row)
+			{
+				lastField->lastUsed = tick;
+				return *lastField;
+			}
 			auto it = fields.find(key);
 			if (it == fields.end())
 			{
-				while (fields.size() >= FieldLimit() && !fields.empty()) EvictOldest();
+				while (fields.size() >= FieldLimit() && EvictOldest(keep)) {}
 				it = fields.emplace(key, Field()).first;
-				it->second.SetTarget(cx, cy);
-				it->second.radius = snapped;
+				Field& f = it->second;
+				f.radius = snappedRadius;
+				switch (key.kind)
+				{
+				case FieldKind::Single: f.SetTarget(key.x, key.y); f.range = (float)key.range; break;
+				case FieldKind::Nearest: f.kind = FieldKind::Nearest; f.range = (float)key.range; break;
+				case FieldKind::Flee: f.kind = FieldKind::Flee; f.targetCX = key.x; f.targetCY = key.y; break;
+				}
 			}
-			Field& f = it->second;
-			f.lastUsed = tick;
-			if (cellsPerFrame == 0) f.Step(map, 0);
-			return &f;
+			it->second.lastUsed = tick;
+			lastField = &it->second;
+			lastFieldKey = key;
+			return it->second;
 		}
 
-		void EvictOldest()
+		void Build(Field& f) { if (cellsPerFrame == 0) f.Step(map, 0); }
+
+		// The field to answer from: this one once it is ready, otherwise the previous one of the same kind (being
+		// calculated over several frames: steering a few cells out of date beats leaving everybody without a
+		// direction). Null if neither is ready.
+		const Field* Ready(const FieldKey& key, const Field& f)
 		{
-			auto oldest = fields.begin();
+			FieldKey family = key;
+			family.x = family.y = 0;
+			if (f.ready)
+			{
+				if (key.kind != FieldKind::Nearest && !(key == lastRecorded))
+				{
+					lastReady[family] = key;
+					lastRecorded = key; // (the same field is usually asked many times in a row)
+				}
+				return &f;
+			}
+			const auto prev = lastReady.find(family);
+			if (prev == lastReady.end()) return nullptr;
+			const auto old = fields.find(prev->second);
+			return (old != fields.end() && old->second.ready) ? &old->second : nullptr;
+		}
+
+		Sample AskSingle(float ax, float ay, float bx, float by, float radiusPx, int targetId)
+		{
+			int cls; float snapped;
+			SizeClass(radiusPx, cls, snapped);
+			const FieldKey key = SingleKey(bx, by, cls, targetId);
+			Field& f = Get(key, snapped);
+			Build(f);
+			const Field* const use = Ready(key, f);
+			if (!use) return Sample();
+			return SampleField(map, *use, ax, ay, AimAt(*use, bx, by, use->startCX, use->startCY), Approach());
+		}
+
+		// Where to aim for a destination at (x, y): the exact position when its cell is usable in this field,
+		// otherwise the nearest usable cell (or the cell the field grows from, (fallbackCX, fallbackCY)).
+		Aim AimAt(const Field& f, float x, float y, int fallbackCX, int fallbackCY) const
+		{
+			Aim aim;
+			int cx = ClampX(map.CellX(x)), cy = ClampY(map.CellY(y));
+			if (f.Usable(map.Index(cx, cy)))
+			{
+				aim.valid = true; aim.x = x; aim.y = y;
+				return aim;
+			}
+			aim.blocked = true;
+			if (!NearestUsableCell(map, f, cx, cy))
+			{
+				if (fallbackCX < 0) return aim; // nowhere to go
+				cx = fallbackCX; cy = fallbackCY;
+			}
+			aim.valid = true; aim.x = map.CenterX(cx); aim.y = map.CenterY(cy);
+			return aim;
+		}
+
+		// ---- Nearest of several destinations ----
+		// Hands the destinations' current cells to the field (once per frame) when they changed: at once when one was
+		// added or removed or the map changed, and at most every followEvery frames when they only moved.
+		void HandOverSeeds(Field& f, const std::vector<Target>& targets)
+		{
+			if (f.seedsChecked == tick && f.hasTarget) return;
+			f.seedsChecked = tick;
+			std::vector<Seed> seeds;
+			seeds.reserve(targets.size());
+			for (const Target& t : targets)
+			{
+				if (std::isnan(t.x) || std::isnan(t.y)) continue;
+				Seed sd;
+				sd.cx = Snap(ClampX(map.CellX(t.x)), map.width);
+				sd.cy = Snap(ClampY(map.CellY(t.y)), map.height);
+				sd.id = t.id;
+				seeds.push_back(sd);
+			}
+			const std::vector<Seed>& old = f.appliedSeeds;
+			bool sameIds = seeds.size() == old.size(), sameCells = sameIds;
+			for (std::size_t i = 0; sameIds && i < seeds.size(); ++i)
+			{
+				sameIds = seeds[i].id == old[i].id;
+				sameCells = sameCells && sameIds && seeds[i].cx == old[i].cx && seeds[i].cy == old[i].cy;
+			}
+			const bool due = !f.hasTarget || !sameIds || f.seedsMapVersion != map.version ||
+				(!sameCells && tick - f.seedsTick >= (std::uint64_t)(std::max)(followEvery, 1));
+			if (!due) return;
+			f.appliedSeeds = seeds;
+			f.seedsTick = tick;
+			f.seedsMapVersion = map.version;
+			f.SetSeeds(std::move(seeds));
+		}
+
+		// Which destination the position leads to (an index into the field's lists, -1 if none).
+		int OwnerAt(const Field& f, float x, float y) const
+		{
+			int cx = ClampX(map.CellX(x)), cy = ClampY(map.CellY(y));
+			if (!f.Usable(map.Index(cx, cy)) && !NearestUsableCell(map, f, cx, cy)) return -1;
+			return f.owner[map.Index(cx, cy)];
+		}
+
+		Aim NearestAim(const Field& f, int label, const std::vector<Target>& targets) const
+		{
+			if (label < 0 || label >= (int)f.seedIds.size() || f.seedStart[label] < 0) return Aim();
+			const int id = f.seedIds[label];
+			const int startCX = f.seedStart[label] % map.width, startCY = f.seedStart[label] / map.width;
+			// its current position (usually at the same place in the list as when the field was built)
+			const Target* t = (label < (int)targets.size() && targets[label].id == id) ? &targets[label] : nullptr;
+			for (std::size_t i = 0; !t && i < targets.size(); ++i)
+				if (targets[i].id == id) t = &targets[i];
+			if (!t || std::isnan(t->x) || std::isnan(t->y))
+			{
+				// gone since: head for where it was
+				Aim aim; aim.valid = true; aim.blocked = !f.seedFree[label];
+				aim.x = map.CenterX(startCX); aim.y = map.CenterY(startCY);
+				return aim;
+			}
+			return AimAt(f, SafeCoordinate(t->x), SafeCoordinate(t->y), startCX, startCY);
+		}
+
+		// ---- Flee fields ----
+		// Known from roguelike games as a "flee map". Start from the threat's field, where each cell holds its distance
+		// from the threat, D. Turn it upside down and stretch it: every cell starts at stretch * (safe - D), so the
+		// cells farthest from the threat start lowest, and every cell at the safe distance or beyond (or out of the
+		// threat's reach) starts at 0. Then the same calculation as for any path runs from all these starting values
+		// at once: each cell ends up with "how cheaply can I get from here to somewhere far from the threat". Going
+		// downhill on that leads away from the threat, around walls and out of dead ends: a dead end only scores well
+		// if it really is far away, and with a larger stretch a route past the threat to open space beats backing into
+		// a corner.
+		void PrepareFlee(Field& flee, const Field& threat, float safeCells, float k) const
+		{
+			if (flee.hasTarget && flee.sourceBuilds == threat.builds) return;  // already made from this
+			if (!threat.ready || threat.builtMapVersion != map.version) return; // wait for the threat's field
+			const std::vector<float>& D = threat.dist;
+			const std::vector<float>& c = *threat.cost;
+			// Beyond the farthest cell the threat reaches, a larger safe distance only adds the same amount to every
+			// cell, which changes nothing: so it is capped there (that keeps the starting costs, and the work, small).
+			float farthest = 0.f;
+			for (float d : D) if (d != Inf && d > farthest) farthest = d;
+			const float cap = safeCells > 0.f ? (std::min)(safeCells, farthest) : farthest;
+			std::vector<Seed> seeds;
+			seeds.reserve(D.size());
+			for (std::size_t i = 0; i < D.size(); ++i)
+			{
+				if (c[i] == Inf) continue; // blocked for this size
+				const float d = (D[i] == Inf || D[i] > cap) ? cap : D[i];
+				Seed sd;
+				sd.cx = (int)(i % (std::size_t)map.width); sd.cy = (int)(i / (std::size_t)map.width);
+				sd.cost = k * (cap - d);
+				seeds.push_back(sd);
+			}
+			flee.SetSeeds(std::move(seeds));
+			flee.sourceBuilds = threat.builds;
+		}
+
+		// Forgets the least recently used field (never `keep`). Returns false if there was nothing to forget.
+		bool EvictOldest(const Field* keep)
+		{
+			auto oldest = fields.end();
 			for (auto it = fields.begin(); it != fields.end(); ++it)
-				if (it->second.lastUsed < oldest->second.lastUsed) oldest = it;
-			if (oldest != fields.end()) fields.erase(oldest);
+				if (&it->second != keep && (oldest == fields.end() || it->second.lastUsed < oldest->second.lastUsed)) oldest = it;
+			if (oldest == fields.end()) return false;
+			fields.erase(oldest);
+			lastField = nullptr;
+			return true;
 		}
 	};
 }

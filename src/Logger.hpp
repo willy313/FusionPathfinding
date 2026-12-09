@@ -33,6 +33,8 @@ namespace FlowLog
 		C_RemoveBackdrops, C_RemoveSpace, C_DebugShowMap, C_DebugShowObject, C_Display, C_ClearDiagnostics,
 		C_CondObstacle, C_CondPathObjects, C_CondPathPositions, C_CondReached, C_CondPickPath, C_CondPickReached,
 		C_Direction, C_DirectionAt, C_PathDistance, C_PathDistanceAt, C_HasPath, C_HasPathAt, C_IsObstacle, C_MapInfo, C_Text, C_HasReached,
+		C_SetDestinationPrecision, C_SetFollowEvery, C_SetChaseDistance, C_CondLineOfSight,
+		C_DirectionToNearest, C_DistanceToNearest, C_NearestTarget, C_FleeDirection, C_FleeDirectionAt,
 		C_Handle, C_RefreshAgents, C_Construct, C_Destruct,
 		C_Count
 	};
@@ -44,6 +46,8 @@ namespace FlowLog
 		"Action RemoveBackdropObstacles", "Action RemovePersonalSpace", "Action DebugShowMap", "Action DebugShowObject", "Display (debug drawing)", "Action ClearDiagnostics",
 		"Condition PositionIsObstacle", "Condition PathBetweenObjectsIsClear", "Condition PathBetweenPositionsIsClear", "Condition ObjectReachedDestination", "Condition ObjectHasClearPath", "Condition ObjectHasReached",
 		"Expression Direction", "Expression DirectionAt", "Expression PathDistance", "Expression PathDistanceAt", "Expression HasPath", "Expression HasPathAt", "Expression IsObstacle", "Expression map information", "Expression text", "Expression HasReached",
+		"Action SetDestinationPrecision", "Action SetMovingTargetUpdate", "Action SetMaxChaseDistance", "Condition LineOfSight",
+		"Expression DirectionToNearest", "Expression DistanceToNearest", "Expression NearestTarget", "Expression FleeDirection", "Expression FleeDirectionAt",
 		"Handle (per-frame update)", "RefreshAgents", "Extension created", "Extension destroyed"
 	};
 

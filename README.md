@@ -89,6 +89,7 @@ The drawing is made when Fusion draws the extension object, so objects drawn in 
 | **All objects have a clear path / have reached their destination** | One yes or no for the whole group, e.g. *when all enemies have arrived, open the door*. Does not change which instances are picked |
 | **Path between positions is clear** | The same with positions and a radius you choose |
 | **Position is inside an obstacle** | Checks one position |
+| **There is a line of sight between two positions** (Line of sight) | No obstacle on the straight line between them. Checked on the map's cells, so it is as fine as the cell size; the line is infinitely thin, so it sees through gaps too narrow to walk through. Positions outside the map are never in sight |
 
 A chasing enemy without flags or an Always event:
 
@@ -109,18 +110,52 @@ The older "At least one of ... has a clear path / has reached" conditions are no
 | `HasPath(fixedA, fixedB)` / `HasPathAt(...)` | 1 if a path exists, otherwise 0 |
 | `IsObstacle(x, y)` | 1 if the position is inside an obstacle |
 | `HasReached(fixedA, fixedB, distance)` | 1 if object A has reached object B |
+| `DirectionToNearest(fixedA, fixedAny, directions)` | Direction for object A to whichever instance of another object is nearest *by path* (around walls, not in a straight line) |
+| `DistanceToNearest(fixedA, fixedAny)` | Path length to that nearest instance; -1 if none can be reached |
+| `NearestTarget(fixedA, fixedAny)` | The Fixed value of that nearest instance (-1 if none), so you can pick it, e.g. to destroy a health pack when it is collected |
+| `FleeDirection(fixedA, fixedThreat, safeDistance, stretch, directions)` | Direction for object A to run from the threat along real paths, avoiding dead ends (see Fleeing) |
+| `FleeDirectionAt(x, y, threatX, threatY, radius, safeDistance, stretch, directions)` | The same with positions, e.g. to run from an explosion; -1 once safe |
 | `MapWidth`, `MapHeight` (in cells), `CellSize` (pixels), `ObstacleCells`, `RememberedDestinations` | Information for checking your setup |
 
 `Fixed("Enemy")` is Fusion's expression for an object's unique id, found under the Enemy object's expressions.
 
+### Nearest of several objects
+`DirectionToNearest(Fixed("Enemy"), Fixed("HealthPack"), 360)` sends each enemy to the health pack nearest to it by path. `Fixed("HealthPack")` is one instance, but it stands for **all** instances of HealthPack, picked or not. One path is worked out to all of them together and shared by every object of the same size, so it costs about the same as a path to one object. It is worked out again when a health pack is created, destroyed or moves to another cell. If object A is itself one of the objects looked for, its own instance counts too (distance 0), so use two different objects.
+
+### Fleeing
+`FleeDirection(Fixed("Civilian"), Fixed("Monster"), 300, 1.2, 32)` leads away from the monster along real paths. The technique is known from roguelike games as a "flee map": it prefers places that are really far from the threat, so a fleeing object does not run into a dead end that only *looks* far away.
+- **Safe distance** (pixels, by path): once the object is this far from the threat, it is safe and `FleeDirection` gives the object's own current direction, like `Direction` does once arrived. 0 = keep running as far away as possible. Places the threat cannot reach at all count as safe.
+- **Stretch** (1 to 10): how willing the object is to slip past the threat to reach better escape routes. 1 = straight away from it, even into a corner; 1.5 to 2 = breaks out sideways. Different enemies can use different values.
+- Personal space applies to fleeing objects too.
+- Cost: about one and a half to three normal paths, shared by every object of the same size fleeing from the same threat with the same settings.
+
+Your own events decide when to flee, for example:
+
+```
+* PathDistance("Directional pathfinder", Fixed("Civilian"), Fixed("Monster")) < 200
+    Civilian : Set direction to FleeDirection("Directional pathfinder", Fixed("Civilian"), Fixed("Monster"), 300, 1.2, 32)
+```
+
+A safe distance (300) larger than the distance that starts the fleeing (200) keeps objects from switching back and forth at the edge.
+
+## Performance (menu: Performance, or the properties)
+The expensive moment is when a target moves into another cell, because the path to it has to be worked out again. These settings make that happen less often or cost less. The defaults change nothing.
+
+| Setting | What it does |
+|---|---|
+| **Destination precision** (1 = exact) | How exactly the extension tracks a moving target. Higher numbers group nearby spots together, so a moving target needs new paths less often. Objects still go to the target's exact position when they get close. Try 2-4 on large maps |
+| **Update moving target every N frames** (1 = every frame) | How often paths follow a target that is moving. Higher numbers save work, but objects head for where the target was a moment ago. Try 2-5 for fast targets |
+| **Limit path calculations per frame** (0 = no limit) | Spreads path calculations over several frames so the game doesn't stutter. Objects keep using their previous path until the new one is ready. Try 20000 if the game stutters |
+| **Maximum chase distance** (0 = no limit) | Objects farther than this from their target, by path, get no path: `HasPath` is 0 and `Direction` gives their own direction, so they keep going the way they were heading. Paths are only worked out this far, which saves a lot of work on large maps. For games where enemies only react when the target is near |
+
 ## Tips
 - **Cell size:** 16 is a good start. Use 8 for tight spaces; larger cells are faster on huge frames.
 - **Many targets:** up to 256 destinations are remembered (fewer on very large maps, to stay within 64 MB). Beyond that the least recently used is recalculated when asked for again; "Limit path calculations per frame" spreads that work over frames.
-- **Stutters:** "Limit path calculations per frame" (menu: Performance, or the property) spreads the calculations over several frames; objects keep their previous directions meanwhile.
+- **Stutters:** see Performance above. Destination precision and "update moving target every N frames" make new calculations rarer; "Limit path calculations per frame" spreads them over several frames.
 - **Walls from backdrops set to Obstacle do not need to be added again** unless the frame changes.
 
 ## Troubleshooting
-**Diagnostics:** put `Diagnostics$("Directional pathfinder")` in a String object (e.g. *Always: String : Change alterable text to Diagnostics$(...)*). It shows the map size, how many cells hold obstacles, the debug drawing state, and the extension's most recent messages and warnings. `Debug: clear the diagnostics` empties the messages. Nothing is written to disk unless you use *Also write the log to a file*.
+**Diagnostics:** put `Diagnostics$("Directional pathfinder")` in a String object (e.g. *Always: String : Change alterable text to Diagnostics$(...)*). It shows the map size, how many cells hold obstacles, the performance settings, the debug drawing state, and the extension's most recent messages and warnings. `Debug: clear the diagnostics` empties the messages. Nothing is written to disk unless you use *Also write the log to a file*.
 
 Show these in a String or Counter object for the object you are testing:
 - `HasPath("Directional pathfinder", Fixed("Enemy"), Fixed("Player"))`: 0 means the extension sees no route (walls, or a gap too narrow for the object).
@@ -129,8 +164,8 @@ Show these in a String or Counter object for the object you are testing:
 - Enemy still touches walls: show its outline on screen (see Debug drawing) and check that the cyan circle covers the whole body. If not, the hotspot is probably off-centre or the image size does not match the object. Use `DirectionAt` with a larger radius for a bigger margin.
 
 ## For developers
-- The core is plain C++ without Fusion: `src/PathMap.hpp` (the map), `src/PathField.hpp` (a path to one destination), `src/Crowd.hpp` (personal space), `src/DebugPictures.hpp` (on-screen drawing data) and `src/FlowField.hpp` (ties them together). The Fusion side is `Extension.cpp` (set-up, per-frame update, on-screen drawing), `Actions.cpp`, `Conditions.cpp` and `Expressions.cpp`; `Logger.hpp` keeps the log.
-- Tests (run in the "core-tests" CI job, or locally with `g++ -std=c++17 test/<name>.cpp`): `test_flowfield.cpp` (behaviour), `test_body.cpp` (a round-bodied unit that stops when it touches a wall, like a Fusion sprite, must always reach its target), `test_stress.cpp` (odd input: numbers that are not numbers, huge or blocked maps, maps that change every frame, crowds on one spot) and `test_logger.cpp`.
+- The core is plain C++ without Fusion: `src/PathMap.hpp` (the map), `src/PathField.hpp` (a path field: to one destination, to the nearest of several, or away from a threat), `src/Crowd.hpp` (personal space), `src/DebugPictures.hpp` (on-screen drawing data) and `src/FlowField.hpp` (ties them together). The Fusion side is `Extension.cpp` (set-up, per-frame update, on-screen drawing), `Actions.cpp`, `Conditions.cpp` and `Expressions.cpp`; `Logger.hpp` keeps the log.
+- Tests (run in the "core-tests" CI job, or locally with `g++ -std=c++17 test/<name>.cpp`): `test_flowfield.cpp` (behaviour), `test_body.cpp` (a round-bodied unit that stops when it touches a wall, like a Fusion sprite, must always reach its target), `test_stress.cpp` (odd input: numbers that are not numbers, huge or blocked maps, maps that change every frame, crowds on one spot), `test_features.cpp` (line of sight, the performance settings, nearest and fleeing) and `test_logger.cpp`.
 - `python test/check_signatures.py` compares `DarkExt.json` with the C++ declarations; it runs first in the build.
 - Renaming an editor property keeps its saved value only if the old name is given as `OldTitle` in `DarkExt.json`.
 - `tools/MenuEditor.html` is an editor for the menus and texts; `python tools/update_menu_editor.py` refreshes it from `DarkExt.json`.

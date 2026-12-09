@@ -406,6 +406,42 @@ void Extension::LimitCellsPerFrame(int cells)
 	FP_CATCH_VOID("LimitCellsPerFrame")
 }
 
+// Destination precision (1 = exact): destination cells are grouped into blocks of this many cells, so a moving target
+// needs a new path less often. Objects still go to the target's exact position when they get close.
+void Extension::SetDestinationPrecision(int cells)
+{
+	FlowLog::Mark(FlowLog::C_SetDestinationPrecision, cells);
+	FP_TRY
+	if (cells < 1 || cells > 64)
+		FlowLog::Warn("DestinationPrecision", "Destination precision: %d is outside 1..64, it is limited to that range", cells);
+	sys.precision = (std::min)((std::max)(cells, 1), 64);
+	FP_CATCH_VOID("SetDestinationPrecision")
+}
+
+// Update moving targets every N frames (1 = every frame): a target object that moves to another cell is followed
+// there at most every N frames; until then objects head for where it was.
+void Extension::SetMovingTargetUpdate(int frames)
+{
+	FlowLog::Mark(FlowLog::C_SetFollowEvery, frames);
+	FP_TRY
+	if (frames < 1 || frames > 600)
+		FlowLog::Warn("MovingTargetUpdate", "Update moving targets every N frames: %d is outside 1..600, it is limited to that range", frames);
+	sys.followEvery = (std::min)((std::max)(frames, 1), 600);
+	FP_CATCH_VOID("SetMovingTargetUpdate")
+}
+
+// Maximum chase distance (pixels by path, 0 = no limit): objects farther than this from their target get no path,
+// and paths are only worked out that far, which saves work on large maps.
+void Extension::SetMaxChaseDistance(int pixels)
+{
+	FlowLog::Mark(FlowLog::C_SetChaseDistance, pixels);
+	FP_TRY
+	if (pixels < 0)
+		FlowLog::Warn("ChaseDistance", "Maximum chase distance: %d is negative, 0 (no limit) is used", pixels);
+	sys.maxChaseDistance = (float)(std::max)(pixels, 0);
+	FP_CATCH_VOID("SetMaxChaseDistance")
+}
+
 // Scales the pathfinding size of objects (their own size = 100). Lower it if gaps your objects visibly fit through
 // count as closed; raise it to keep them further from walls.
 void Extension::SetPathfinderSizePercent(int percent)

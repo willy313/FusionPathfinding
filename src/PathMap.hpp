@@ -348,4 +348,47 @@ namespace FlowPath
 		}
 		return false;
 	}
+
+	// Whether a straight line from (x0, y0) to (x1, y1) (frame pixels) crosses no blocked cell. `blocked` says, for a
+	// cell index, whether it blocks the line. The cells are walked one by one along the line, so the cost is the
+	// line's length in cells. A line that starts or ends outside the map is not clear. Where the line passes exactly
+	// through the corner of four cells, it is blocked only if the two cells it slips between are both blocked (the
+	// same rule as for paths: no squeezing between diagonally touching obstacles).
+	template<class Blocked>
+	inline bool LineIsClear(const Map& m, float x0, float y0, float x1, float y1, Blocked blocked)
+	{
+		if (!std::isfinite(x0) || !std::isfinite(y0) || !std::isfinite(x1) || !std::isfinite(y1)) return false;
+		// positions in cell units
+		const float gx0 = (x0 - m.originX) / m.cellSize, gy0 = (y0 - m.originY) / m.cellSize;
+		const float gx1 = (x1 - m.originX) / m.cellSize, gy1 = (y1 - m.originY) / m.cellSize;
+		int cx = FloorToInt(gx0), cy = FloorToInt(gy0);
+		const int ex = FloorToInt(gx1), ey = FloorToInt(gy1);
+		if (!m.InBounds(cx, cy) || !m.InBounds(ex, ey) || blocked(m.Index(cx, cy))) return false;
+
+		const float dx = gx1 - gx0, dy = gy1 - gy0;
+		const int sx = dx > 0.f ? 1 : -1, sy = dy > 0.f ? 1 : -1;
+		// How far along the line (0..1) one cell is crossed, and where the next cell edge is crossed, on each axis
+		const float stepX = dx != 0.f ? std::fabs(1.f / dx) : Inf, stepY = dy != 0.f ? std::fabs(1.f / dy) : Inf;
+		float nextX = dx > 0.f ? (cx + 1 - gx0) * stepX : (dx < 0.f ? (gx0 - cx) * stepX : Inf);
+		float nextY = dy > 0.f ? (cy + 1 - gy0) * stepY : (dy < 0.f ? (gy0 - cy) * stepY : Inf);
+		for (int left = std::abs(ex - cx) + std::abs(ey - cy); left > 0 && (cx != ex || cy != ey);)
+		{
+			if (cx != ex && cy != ey && std::fabs(nextX - nextY) < 1e-5f)
+			{
+				// through a corner: diagonally into the next cell
+				if (blocked(m.Index(cx + sx, cy)) && blocked(m.Index(cx, cy + sy))) return false;
+				cx += sx; cy += sy; nextX += stepX; nextY += stepY; left -= 2;
+			}
+			else if (cy == ey || (cx != ex && nextX < nextY)) { cx += sx; nextX += stepX; --left; }
+			else { cy += sy; nextY += stepY; --left; }
+			if (!m.InBounds(cx, cy) || blocked(m.Index(cx, cy))) return false;
+		}
+		return true;
+	}
+
+	// Whether nothing on the map stands between two positions: no obstacle cell on the straight line.
+	inline bool LineOfSight(const Map& m, float x0, float y0, float x1, float y1)
+	{
+		return LineIsClear(m, x0, y0, x1, y1, [&m](int i) { return m.obstacle[i] != 0; });
+	}
 }

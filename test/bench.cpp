@@ -49,8 +49,10 @@ int main()
 		const int N = 1000000; double acc = 0; srand(5); auto t0 = Clock::now();
 		for (int i = 0; i < N; ++i) acc += s.Query((float)(rand() % 1280), (float)(rand() % 960), 640.f, 400.f, 16.f).vec.x;
 		double total = Ms(t0, Clock::now());
-		Field* f = s.Acquire(640.f, 400.f, 16.f); srand(5); auto t1 = Clock::now();
-		for (int i = 0; i < N; ++i) acc += SampleField(s.map, *f, (float)(rand() % 1280), (float)(rand() % 960), 640.f, 400.f).vec.x;
+		Field* f = s.Acquire(640.f, 400.f, 16.f); srand(5);
+		Aim aim; aim.valid = true; aim.x = 640.f; aim.y = 400.f;
+		auto t1 = Clock::now();
+		for (int i = 0; i < N; ++i) acc += SampleField(s.map, *f, (float)(rand() % 1280), (float)(rand() % 960), aim).vec.x;
 		double sampleOnly = Ms(t1, Clock::now());
 		printf("  Query (lookup + sample): %.0f ns; sampling alone: %.0f ns [%g]\n", total * 1e6 / N, sampleOnly * 1e6 / N, acc);
 	}

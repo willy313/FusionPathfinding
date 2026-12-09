@@ -50,6 +50,9 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 	LinkAction(23, DebugShowMap);
 	LinkAction(24, DebugShowObject);
 	LinkAction(25, ClearDiagnostics);
+	LinkAction(26, SetDestinationPrecision);
+	LinkAction(27, SetMovingTargetUpdate);
+	LinkAction(28, SetMaxChaseDistance);
 
 	LinkCondition(0, PositionIsObstacle);
 	LinkCondition(1, PathBetweenObjectsIsClear);
@@ -59,6 +62,7 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 	LinkCondition(5, AnyPathBetweenObjectsIsClear);
 	LinkCondition(6, ObjectHasClearPath);
 	LinkCondition(7, ObjectHasReached);
+	LinkCondition(8, LineOfSightBetweenPositions);
 
 	LinkExpression(0, Direction);
 	LinkExpression(1, DirectionAt);
@@ -76,20 +80,28 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 	LinkExpression(13, LogPath);
 	LinkExpression(14, HasReached);
 	LinkExpression(15, Diagnostics);
+	LinkExpression(16, DirectionToNearest);
+	LinkExpression(17, DistanceToNearest);
+	LinkExpression(18, NearestTarget);
+	LinkExpression(19, FleeDirection);
+	LinkExpression(20, FleeDirectionAt);
 
 	// Properties set in the Fusion editor
 	const int cell = (std::max)(2, (int)edPtr->Props.GetPropertyNum("Pathfinding resolution: cell size (pixels)"sv));
 	int width = (int)edPtr->Props.GetPropertyNum("Map width (cells, 0 = whole frame)"sv);
 	int height = (int)edPtr->Props.GetPropertyNum("Map height (cells, 0 = whole frame)"sv);
 	sys.cellsPerFrame = (std::size_t)(std::max)(0, (int)edPtr->Props.GetPropertyNum("Limit path calculations (cells per frame, 0 = no limit)"sv));
+	sys.precision = (std::min)((std::max)((int)edPtr->Props.GetPropertyNum("Destination precision (cells, 1 = exact)"sv), 1), 64);
+	sys.followEvery = (std::min)((std::max)((int)edPtr->Props.GetPropertyNum("Update moving targets every N frames"sv), 1), 600);
+	sys.maxChaseDistance = (std::max)(0.f, edPtr->Props.GetPropertyNum("Maximum chase distance (pixels, 0 = no limit)"sv));
 	readBackdropsOnStart = edPtr->Props.IsPropChecked("Add backdrops as obstacles on start"sv);
 	debugShowMap = edPtr->Props.IsPropChecked("Debug: show the map on screen"sv);
 
 	int frameWidth, frameHeight;
 	FrameSizeInCells(cell, frameWidth, frameHeight);
 	NewMap(width > 0 ? width : frameWidth, height > 0 ? height : frameHeight, cell, 0, 0, "Properties");
-	FlowLog::Info("map %d x %d cells of %d px; limit %zu cells per frame; add backdrops on start: %s",
-		sys.map.width, sys.map.height, cell, sys.cellsPerFrame, readBackdropsOnStart ? "yes" : "no");
+	FlowLog::Info("map %d x %d cells of %d px; limit %zu cells per frame; destination precision %d; moving targets every %d frames; chase distance %.0f px; add backdrops on start: %s",
+		sys.map.width, sys.map.height, cell, sys.cellsPerFrame, sys.precision, sys.followEvery, sys.maxChaseDistance, readBackdropsOnStart ? "yes" : "no");
 }
 
 Extension::~Extension()

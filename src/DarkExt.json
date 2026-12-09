@@ -13,6 +13,7 @@
 			"URL": "https://github.com/willy313/FusionPathfinding"
 		},
 		"ActionMenu": [
+			"Separator",
 			[
 				"Obstacles",
 				[
@@ -111,8 +112,20 @@
 			[
 				"Performance",
 				[
+					26,
+					"Destination precision"
+				],
+				[
+					27,
+					"Update moving target every N frames"
+				],
+				[
 					7,
 					"Limit path calculations per frame"
+				],
+				[
+					28,
+					"Maximum chase distance"
 				]
 			],
 			[
@@ -142,6 +155,7 @@
 			]
 		],
 		"ConditionMenu": [
+			"Separator",
 			[
 				6,
 				"Path is clear",
@@ -182,9 +196,20 @@
 			[
 				0,
 				"Position is inside an obstacle"
+			],
+			"Separator",
+			[
+				8,
+				"Line of sight",
+				true
+			],
+			[
+				8,
+				"There is a line of sight between two positions"
 			]
 		],
 		"ExpressionMenu": [
+			"Separator",
 			[
 				"Direction",
 				[
@@ -194,6 +219,20 @@
 				[
 					1,
 					"Direction from position A to position B"
+				],
+				"Separator",
+				[
+					16,
+					"Direction to nearest object"
+				],
+				"Separator",
+				[
+					19,
+					"Direction away from object (flee)"
+				],
+				[
+					20,
+					"Direction away from position (flee)"
 				]
 			],
 			[
@@ -206,6 +245,15 @@
 					3,
 					"Path distance between positions"
 				],
+				[
+					17,
+					"Path distance to nearest object"
+				],
+				[
+					18,
+					"Nearest object by path (Fixed value)"
+				],
+				"Separator",
 				[
 					4,
 					"Is the path between objects clear?"
@@ -530,6 +578,33 @@
 			},
 			{
 				"Title": "Debug: clear the diagnostics"
+			},
+			{
+				"Title": "Set destination precision to %0 cells",
+				"Parameters": [
+					[
+						"Integer",
+						"Cells (1 = most exact; try 2 to 4 on large maps)"
+					]
+				]
+			},
+			{
+				"Title": "Update moving targets every %0 frames",
+				"Parameters": [
+					[
+						"Integer",
+						"Frames (1 = every frame; try 2 to 5 for fast targets)"
+					]
+				]
+			},
+			{
+				"Title": "Set maximum chase distance to %0 px (0 = no limit)",
+				"Parameters": [
+					[
+						"Integer",
+						"Distance by path in pixels (0 = no limit)"
+					]
+				]
 			}
 		],
 		"Conditions": [
@@ -666,6 +741,28 @@
 					[
 						"Integer",
 						"Distance in pixels that counts as reached"
+					]
+				]
+			},
+			{
+				"Title": "There is a line of sight between (%0, %1) and (%2, %3)",
+				"Triggered": false,
+				"Parameters": [
+					[
+						"Integer",
+						"X of the first position"
+					],
+					[
+						"Integer",
+						"Y of the first position"
+					],
+					[
+						"Integer",
+						"X of the second position"
+					],
+					[
+						"Integer",
+						"Y of the second position"
 					]
 				]
 			}
@@ -862,6 +959,116 @@
 			{
 				"Title": "Diagnostics$(",
 				"Returns": "Text"
+			},
+			{
+				"Title": "DirectionToNearest(",
+				"Returns": "Float",
+				"Parameters": [
+					[
+						"Integer",
+						"Fixed value of the object that wants to move"
+					],
+					[
+						"Integer",
+						"Fixed value of any instance of the objects to look for (all count)"
+					],
+					[
+						"Integer",
+						"Directions (4, 8, 16, 32 or 360)"
+					]
+				]
+			},
+			{
+				"Title": "DistanceToNearest(",
+				"Returns": "Float",
+				"Parameters": [
+					[
+						"Integer",
+						"Fixed value of the object that wants to move"
+					],
+					[
+						"Integer",
+						"Fixed value of any instance of the objects to look for (all count)"
+					]
+				]
+			},
+			{
+				"Title": "NearestTarget(",
+				"Returns": "Integer",
+				"Parameters": [
+					[
+						"Integer",
+						"Fixed value of the object that wants to move"
+					],
+					[
+						"Integer",
+						"Fixed value of any instance of the objects to look for (all count)"
+					]
+				]
+			},
+			{
+				"Title": "FleeDirection(",
+				"Returns": "Float",
+				"Parameters": [
+					[
+						"Integer",
+						"Fixed value of the object that flees"
+					],
+					[
+						"Integer",
+						"Fixed value of the threat"
+					],
+					[
+						"Integer",
+						"Safe distance by path in pixels (0 = as far away as possible)"
+					],
+					[
+						"Float",
+						"Stretch (1 = straight away; 1.5 to 2 = may slip past the threat)"
+					],
+					[
+						"Integer",
+						"Directions (4, 8, 16, 32 or 360)"
+					]
+				]
+			},
+			{
+				"Title": "FleeDirectionAt(",
+				"Returns": "Float",
+				"Parameters": [
+					[
+						"Float",
+						"X of the object that flees"
+					],
+					[
+						"Float",
+						"Y of the object that flees"
+					],
+					[
+						"Float",
+						"X of the threat"
+					],
+					[
+						"Float",
+						"Y of the threat"
+					],
+					[
+						"Float",
+						"Radius of the object that flees"
+					],
+					[
+						"Integer",
+						"Safe distance by path in pixels (0 = as far away as possible)"
+					],
+					[
+						"Float",
+						"Stretch (1 = straight away; 1.5 to 2 = may slip past the threat)"
+					],
+					[
+						"Integer",
+						"Directions (4, 8, 16, 32 or 360)"
+					]
+				]
 			}
 		],
 		"Properties": [
@@ -901,12 +1108,36 @@
 			},
 			{
 				"Title": "Limit path calculations (cells per frame, 0 = no limit)",
-				"Info": "Spreads path calculations over several frames when destinations move: at most this many cells are worked out per frame, and objects keep their previous directions meanwhile. 0 = no limit. Try 20000 if the game stutters.",
+				"Info": "Spreads path calculations over several frames so the game doesn't stutter. Objects keep using their previous path until the new one is ready. 0 = no limit; try 20000 if the game stutters.",
 				"Type": "Editbox Number",
 				"DefaultState": 0,
 				"Minimum": 0,
 				"Maximum": 10000000,
 				"OldTitle": "Cells processed per frame (0 = unlimited)"
+			},
+			{
+				"Title": "Destination precision (cells, 1 = exact)",
+				"Info": "How exactly the extension tracks a moving target. Higher numbers group nearby spots together, so a moving target needs new paths less often. Objects still go to the target's exact position when they get close. 1 = most exact; try 2\u20134 on large maps.",
+				"Type": "Editbox Number",
+				"DefaultState": 1,
+				"Minimum": 1,
+				"Maximum": 64
+			},
+			{
+				"Title": "Update moving targets every N frames",
+				"Info": "How often paths follow a target that is moving. 1 = every frame. Higher numbers save work, but objects head for where the target was a moment ago. Try 2\u20135 for fast targets.",
+				"Type": "Editbox Number",
+				"DefaultState": 1,
+				"Minimum": 1,
+				"Maximum": 600
+			},
+			{
+				"Title": "Maximum chase distance (pixels, 0 = no limit)",
+				"Info": "Objects farther than this from their target (by path) get no path: HasPath is 0, and Direction gives their own direction so they keep going the way they were heading. Paths are only worked out this far, which saves a lot of work on large maps. For games where enemies only react when the target is near. 0 = no limit.",
+				"Type": "Editbox Number",
+				"DefaultState": 0,
+				"Minimum": 0,
+				"Maximum": 10000000
 			},
 			{
 				"Title": "Debug: show the map on screen",

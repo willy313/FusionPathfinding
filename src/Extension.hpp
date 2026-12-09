@@ -104,6 +104,16 @@ public:
 	ReachCache reachCache;
 	const std::vector<char>& ReachedSet(int fixedB, float bx, float by, int distance);
 	bool ReachedDestination(int fixedA, float ax, float ay, float aRadius, int fixedB, float bx, float by, int distance);
+	// The direction an object should take: the answer adjusted for personal space, in the requested format, or the
+	// object's own current direction when there is none (no path, arrived, safe).
+	float SteerDirection(int fixedA, float ax, float ay, float aRadius, int currentDirection, FlowPath::Sample sample, int directions);
+	// All instances of the object type that one instance (by Fixed value) belongs to, as destinations for the "nearest"
+	// expressions; collected once per frame and type. Null if the Fixed value is not an object.
+	const std::vector<FlowPath::Target>* InstancesOf(int fixedValue, int& groupId);
+	struct InstanceList { short oi; std::vector<FlowPath::Target> targets; };
+	std::vector<InstanceList> instanceLists; // this frame's lists
+	std::uint64_t instanceListsTick = ~0ull;
+	FlowPath::Sample AskNearest(int fixedA, int fixedAnyTarget, float& ax, float& ay, float& aRadius, int* currentDirection, int* nearestId);
 
 	// Actions
 	void RebuildMap(int width, int height, int cellSize, int originX, int originY);
@@ -132,6 +142,9 @@ public:
 	void DebugShowMap(int on);
 	void DebugShowObject(RunObject* obj, int on);
 	void ClearDiagnostics();
+	void SetDestinationPrecision(int cells);
+	void SetMovingTargetUpdate(int frames);
+	void SetMaxChaseDistance(int pixels);
 
 	// Conditions
 	bool PositionIsObstacle(int x, int y);
@@ -142,6 +155,7 @@ public:
 	bool PathBetweenPositionsIsClear(int ax, int ay, int bx, int by, int radius);
 	bool ObjectHasClearPath(int objectListA, int objectListB);
 	bool ObjectHasReached(int objectListA, int objectListB, int distance);
+	bool LineOfSightBetweenPositions(int x1, int y1, int x2, int y2);
 
 	// Expressions
 	float Direction(int fixedA, int fixedB, int directions);
@@ -160,6 +174,11 @@ public:
 	const TCHAR* LastError();
 	const TCHAR* LogPath();
 	const TCHAR* Diagnostics();
+	float DirectionToNearest(int fixedA, int fixedAnyTarget, int directions);
+	float DistanceToNearest(int fixedA, int fixedAnyTarget);
+	int NearestTarget(int fixedA, int fixedAnyTarget);
+	float FleeDirection(int fixedA, int fixedThreat, int safeDistance, float stretch, int directions);
+	float FleeDirectionAt(float x, float y, float threatX, float threatY, float radius, int safeDistance, float stretch, int directions);
 
 	// Runs every tick of Fusion's runtime, can be toggled off and back on
 	REFLAG Handle();

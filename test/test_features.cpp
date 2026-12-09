@@ -1,0 +1,276 @@
+// Tests for the features added for the first release: line of sight, destination precision, following a moving
+// target every N frames, the maximum chase distance, the nearest of several destinations, and fleeing.
+#include "../src/FlowField.hpp"
+#include <cstdio>
+#include <chrono>
+#include <limits>
+using namespace FlowPath;
+
+static int fails = 0;
+#define CHECK(c, msg) do { if (!(c)) { printf("FAIL: %s\n", msg); ++fails; } else printf("ok:   %s\n", msg); } while (0)
+
+static const float NaN = std::numeric_limits<float>::quiet_NaN();
+static double Ms(std::chrono::steady_clock::time_point t0) { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); }
+static float Dot(Vec2 v, float x, float y) { const float l = std::sqrt(x * x + y * y); return l > 0.f ? (v.x * x + v.y * y) / l : 0.f; }
+static void Wall(Map& m, int cx0, int cy0, int cx1, int cy1) { CellRect r; r.cx0 = cx0; r.cy0 = cy0; r.cx1 = cx1; r.cy1 = cy1; m.AddObjectCells(r, +1); }
+
+// Moves a mover along a direction function until it stops (no direction) or the step limit; returns the end position.
+template<class Ask> static Vec2 Walk(float x, float y, int steps, float speed, Ask ask)
+{
+	for (int i = 0; i < steps; ++i)
+	{
+		const Sample s = ask(x, y);
+		if (!s.reachable || (s.vec.x == 0.f && s.vec.y == 0.f)) break;
+		x += s.vec.x * speed; y += s.vec.y * speed;
+	}
+	return { x, y };
+}
+
+int main()
+{
+	// ---- Line of sight -------------------------------------------------------------------------------------------
+	{
+		System s; s.ResizeMap(40, 30, 16.f, 0.f, 0.f);
+		CHECK(s.LineOfSight(20.f, 20.f, 600.f, 450.f), "an empty map: everything is in sight");
+		Wall(s.map, 20, 0, 20, 25);
+		CHECK(!s.LineOfSight(100.f, 100.f, 500.f, 100.f), "a wall between two positions blocks the line of sight");
+		CHECK(s.LineOfSight(100.f, 450.f, 500.f, 450.f), "a line that passes below the end of the wall is clear");
+		CHECK(s.LineOfSight(100.f, 100.f, 300.f, 300.f), "a line that stays on one side of the wall is clear");
+		CHECK(!s.LineOfSight(-50.f, 100.f, 100.f, 100.f) && !s.LineOfSight(100.f, 100.f, 100.f, 9999.f), "a line that starts or ends outside the map is not clear");
+		CHECK(!s.LineOfSight(NaN, 100.f, 100.f, 100.f) && !s.LineOfSight(100.f, 100.f, Inf, 100.f), "positions that are not numbers give no line of sight");
+		CHECK(!s.LineOfSight(328.f, 100.f, 328.f, 100.f), "a position inside a wall sees nothing");
+		CHECK(s.LineOfSight(100.f, 100.f, 104.f, 101.f), "two positions in the same free cell see each other");
+		// Exactly through the corner between two diagonally touching obstacles: no slipping through
+		System d; d.ResizeMap(10, 10, 10.f, 0.f, 0.f);
+		Wall(d.map, 5, 4, 5, 4); Wall(d.map, 4, 5, 4, 5);
+		CHECK(!d.LineOfSight(95.f, 5.f, 5.f, 95.f), "a line through the corner between two diagonal obstacles is blocked");
+		CHECK(d.LineOfSight(25.f, 5.f, 95.f, 75.f), "a line through the corner of a single obstacle is clear");
+		CHECK(d.LineOfSight(95.f, 5.f, 5.f, 95.f) == LineOfSight(d.map, 5.f, 95.f, 95.f, 5.f), "the answer is the same in both directions");
+		// Long lines are cheap
+		System big; big.ResizeMap(2000, 2000, 4.f, 0.f, 0.f);
+		const auto t0 = std::chrono::steady_clock::now();
+		bool all = true;
+		for (int i = 0; i < 1000; ++i) all = all && big.LineOfSight(1.f, 1.f + i * 7.f, 7999.f, 7999.f - i * 7.f);
+		const double ms = Ms(t0);
+		printf("      1000 lines across a 2000x2000 map: %.2f ms\n", ms);
+		CHECK(all && ms < 200.0, "1000 lines across a 2000x2000 map are quick");
+	}
+
+	// ---- Destination precision -----------------------------------------------------------------------------------
+	{
+		System s; s.ResizeMap(60, 40, 16.f, 0.f, 0.f);
+		Wall(s.map, 30, 5, 31, 34);
+		s.precision = 4;
+		// A target moving around inside one block of 4x4 cells needs one field
+		for (int i = 0; i < 4; ++i) s.Query(80.f, 300.f, 776.f + i * 16.f, 200.f, 8.f); // cells 48 to 51
+		CHECK(s.fields.size() == 1, "a target moving within one block of cells shares one field");
+		s.Query(80.f, 300.f, 900.f, 200.f, 8.f);
+		CHECK(s.fields.size() == 2, "a target moving into the next block gets a new field");
+
+		// Far away the direction is the same as with full precision
+		System exact; exact.ResizeMap(60, 40, 16.f, 0.f, 0.f);
+		Wall(exact.map, 30, 5, 31, 34);
+		const Sample a = s.Query(80.f, 300.f, 810.f, 210.f, 8.f), b = exact.Query(80.f, 300.f, 810.f, 210.f, 8.f);
+		CHECK(a.reachable && Dot(a.vec, b.vec.x, b.vec.y) > 0.9f, "far from the target the direction matches full precision");
+		CHECK(std::fabs(a.distance - b.distance) < 4.f * 16.f, "far from the target the distance is close to the exact one");
+		// Close by, in a clear line: straight for the exact position
+		const Sample c = s.Query(780.f, 230.f, 810.f, 210.f, 8.f);
+		CHECK(c.reachable && Dot(c.vec, 30.f, -20.f) > 0.999f, "close to the target the mover heads straight for its exact position");
+		CHECK(std::fabs(c.distance - std::sqrt(30.f * 30.f + 20.f * 20.f)) < 0.5f, "close to the target the distance is the straight distance");
+		CHECK(!c.atTarget && s.Query(812.f, 212.f, 810.f, 210.f, 8.f).atTarget, "arrival is judged on the exact position");
+		// Walking there ends on the exact position, whatever the block
+		const Vec2 end = Walk(80.f, 300.f, 2000, 2.f, [&](float x, float y) { return s.Query(x, y, 810.f, 210.f, 8.f); });
+		CHECK(std::fabs(end.x - 810.f) < 9.f && std::fabs(end.y - 210.f) < 9.f, "a mover walking to the target arrives at its exact position");
+		// A target in a wall is still reported as not clear
+		CHECK(s.Query(80.f, 300.f, 490.f, 300.f, 8.f).reachable && !s.Query(80.f, 300.f, 490.f, 300.f, 8.f).Clear(), "a target in a wall is not a clear path, with precision too");
+		CHECK(s.Query(80.f, 300.f, 810.f, 210.f, 8.f).Clear(), "a free target is a clear path");
+		// A thin wall between mover and target inside one block: no straight line, so the path is followed
+		System w; w.ResizeMap(40, 30, 16.f, 0.f, 0.f); w.precision = 6;
+		Wall(w.map, 20, 0, 20, 26);
+		const Vec2 e2 = Walk(300.f, 40.f, 3000, 2.f, [&](float x, float y) { return w.Query(x, y, 350.f, 40.f, 6.f); });
+		CHECK(std::fabs(e2.x - 350.f) < 9.f && std::fabs(e2.y - 40.f) < 9.f, "with a wall between them in the same block, the mover goes around and arrives");
+	}
+
+	// ---- Following a moving target every N frames ----------------------------------------------------------------
+	{
+		System s; s.ResizeMap(60, 40, 16.f, 0.f, 0.f);
+		s.followEvery = 3;
+		const int player = 1234;
+		int created[6];
+		for (int frame = 0; frame < 6; ++frame)
+		{
+			s.Update();
+			s.Query(80.f, 300.f, 500.f + frame * 16.f, 300.f, 8.f, player); // a new cell every frame
+			created[frame] = (int)s.fields.size();
+		}
+		CHECK(created[0] == 1 && created[1] == 1 && created[2] == 1 && created[3] == 2 && created[5] == 2, "a target moving every frame gets a new field only every 3 frames");
+		const std::size_t before = s.fields.size();
+		s.Query(80.f, 300.f, 900.f, 100.f, 8.f);
+		CHECK(s.fields.size() == before + 1, "a plain position (no target object) is followed at once");
+		// close to the target the mover still goes for its current position
+		const Sample c = s.Query(560.f, 330.f, 600.f, 300.f, 8.f, player);
+		CHECK(c.reachable && c.Clear(), "a delayed field still answers with a path");
+		s.followEvery = 1;
+		s.Update();
+		const std::size_t n = s.fields.size();
+		s.Query(80.f, 300.f, 300.f, 500.f, 8.f, player);
+		CHECK(s.fields.size() == n + 1, "with N = 1 a moving target is followed every frame");
+	}
+
+	// ---- Maximum chase distance ----------------------------------------------------------------------------------
+	{
+		System s; s.ResizeMap(80, 60, 16.f, 0.f, 0.f);
+		s.maxChaseDistance = 160.f;
+		const Sample nearS = s.Query(500.f, 500.f, 600.f, 500.f, 8.f), farS = s.Query(100.f, 500.f, 600.f, 500.f, 8.f);
+		CHECK(nearS.reachable && nearS.Clear(), "within the chase distance there is a path");
+		CHECK(!farS.reachable && !farS.Clear(), "beyond the chase distance there is no path");
+		int reached = 0;
+		for (const auto& kv : s.fields) for (float d : kv.second.dist) reached += d != Inf ? 1 : 0;
+		CHECK(reached > 0 && reached < 80 * 60 / 10, "the field only covers the cells within the chase distance");
+		s.maxChaseDistance = 0.f;
+		CHECK(s.Query(100.f, 500.f, 600.f, 500.f, 8.f).reachable, "0 = no limit: far objects have a path again");
+		// With destination precision the range still covers the full distance
+		s.maxChaseDistance = 160.f; s.precision = 4;
+		CHECK(s.Query(470.f, 500.f, 600.f, 500.f, 8.f).reachable, "with precision, objects within the chase distance still have a path");
+	}
+
+	// ---- Nearest of several destinations -------------------------------------------------------------------------
+	{
+		System s; s.ResizeMap(60, 40, 16.f, 0.f, 0.f);
+		std::vector<Target> packs = { { 11, 100.f, 300.f }, { 22, 850.f, 300.f } };
+		int id = 0;
+		Sample a = s.QueryNearest(700.f, 300.f, 8.f, 5, packs, &id);
+		CHECK(a.reachable && id == 22 && a.vec.x > 0.9f, "the mover heads for the nearer destination");
+		CHECK(std::fabs(a.distance - 150.f) < 20.f, "the distance is to the nearest destination");
+		a = s.QueryNearest(200.f, 300.f, 8.f, 5, packs, &id);
+		CHECK(id == 11 && a.vec.x < -0.9f, "a mover on the other side heads for the other destination");
+		for (int i = 0; i < 50; ++i) s.QueryNearest(20.f + i * 15.f, 100.f, 8.f, 5, packs);
+		CHECK(s.fields.size() == 1, "every mover of one size shares one field for the whole group");
+		// Nearest by path, not in a straight line
+		System w; w.ResizeMap(60, 40, 16.f, 0.f, 0.f);
+		Wall(w.map, 40, 0, 40, 38);  // a long wall with a gap at the bottom between the mover and the closer pack
+		std::vector<Target> two = { { 1, 720.f, 50.f }, { 2, 200.f, 50.f } };
+		w.QueryNearest(600.f, 50.f, 8.f, 9, two, &id);
+		CHECK(id == 2, "the nearest destination is the nearest by path, around walls");
+		// Moving, adding and removing destinations
+		packs[1].x = 500.f;
+		s.Update();
+		a = s.QueryNearest(700.f, 300.f, 8.f, 5, packs, &id);
+		CHECK(id == 22 && a.vec.x < -0.9f, "a destination that moved is followed");
+		packs.push_back({ 33, 760.f, 300.f });
+		s.Update();
+		s.QueryNearest(700.f, 300.f, 8.f, 5, packs, &id);
+		CHECK(id == 33, "a new destination is used at once");
+		packs.pop_back();
+		s.followEvery = 50;
+		s.Update();
+		s.QueryNearest(700.f, 300.f, 8.f, 5, packs, &id);
+		CHECK(id == 22, "a destination that is gone is dropped at once, even with N frames");
+		packs[1].x = 900.f;
+		s.Update();
+		s.QueryNearest(700.f, 300.f, 8.f, 5, packs, &id);
+		const Sample delayed = s.QueryNearest(520.f, 300.f, 8.f, 5, packs, &id);
+		CHECK(delayed.reachable, "with N frames, destinations that only moved are followed later (the old field still answers)");
+		s.followEvery = 1;
+		// Closing in: arrival at the exact position
+		const Sample close = s.QueryNearest(902.f, 301.f, 8.f, 5, packs, &id);
+		s.Update();
+		const Sample close2 = s.QueryNearest(902.f, 301.f, 8.f, 5, packs, &id);
+		CHECK(close2.atTarget && id == 22, "a mover on top of the nearest destination has arrived");
+		(void)close;
+		// None at all, or one in a wall
+		std::vector<Target> none;
+		a = s.QueryNearest(300.f, 300.f, 8.f, 6, none, &id);
+		CHECK(!a.reachable && id == System::NoTarget, "no destinations: no path and no nearest");
+		Wall(s.map, 10, 10, 12, 12);
+		std::vector<Target> walled = { { 44, 176.f, 176.f } };
+		a = s.QueryNearest(400.f, 400.f, 8.f, 7, walled, &id);
+		CHECK(a.reachable && !a.Clear() && id == 44, "a destination in a wall is reached as near as possible, but not a clear path");
+		std::vector<Target> odd = { { 55, NaN, 100.f }, { 66, 1e30f, -1e30f } };
+		a = s.QueryNearest(400.f, 400.f, 8.f, 8, odd, &id);
+		CHECK(std::isfinite(a.vec.x) && (id == 66 || id == System::NoTarget), "destinations that are not numbers are ignored, enormous ones are kept within the map");
+		// Spread over frames
+		System b; b.ResizeMap(60, 40, 16.f, 0.f, 0.f); b.cellsPerFrame = 300;
+		bool readyLater = false;
+		for (int f = 0; f < 30 && !readyLater; ++f) { b.Update(); readyLater = b.QueryNearest(700.f, 300.f, 8.f, 5, packs, &id).reachable; }
+		CHECK(readyLater && id == 22, "with a limit on cells per frame the nearest field is ready after a few frames");
+		// Many destinations
+		System m; m.ResizeMap(200, 150, 8.f, 0.f, 0.f);
+		std::vector<Target> lots;
+		for (int i = 0; i < 2000; ++i) lots.push_back({ i + 1, (float)((i * 37) % 1600), (float)((i * 53) % 1200) });
+		const auto t0 = std::chrono::steady_clock::now();
+		m.QueryNearest(800.f, 600.f, 6.f, 1, lots, &id);
+		const double ms = Ms(t0);
+		printf("      nearest of 2000 destinations on a 200x150 map: %.2f ms\n", ms);
+		CHECK(id > 0 && ms < 100.0, "the nearest of 2000 destinations costs about one path");
+	}
+
+	// ---- Fleeing ---------------------------------------------------------------------------------------------------
+	{
+		System s; s.ResizeMap(60, 40, 16.f, 0.f, 0.f);
+		const float tx = 480.f, ty = 320.f;
+		Sample f = s.QueryFlee(560.f, 340.f, tx, ty, 8.f, 300.f, 1.2f);
+		CHECK(f.reachable && !f.atTarget && Dot(f.vec, 560.f - tx, 340.f - ty) > 0.7f, "in the open, fleeing leads away from the threat");
+		CHECK(std::fabs(f.distance - std::sqrt(80.f * 80.f + 20.f * 20.f)) < 16.f, "the distance is the threat's distance by path");
+		f = s.QueryFlee(900.f, 320.f, tx, ty, 8.f, 300.f, 1.2f);
+		CHECK(f.reachable && f.atTarget && f.vec.x == 0.f && f.vec.y == 0.f, "beyond the safe distance the object is safe: no direction");
+		// Walking away ends at least the safe distance away
+		const Vec2 end = Walk(520.f, 330.f, 3000, 2.f, [&](float x, float y) { return s.QueryFlee(x, y, tx, ty, 8.f, 300.f, 1.2f); });
+		CHECK(s.fields.size() == 2, "fleeing uses two fields (the threat's and the flee field), shared by everyone of that size");
+		s.QueryFlee(560.f, 340.f, tx, ty, 8.f, 300.f, 2.f);
+		CHECK(s.fields.size() == 3, "a different stretch gets its own flee field");
+		const Sample after = s.Query(end.x, end.y, tx, ty, 8.f);
+		CHECK(after.distance >= 290.f, "a fleeing object ends up at the safe distance");
+
+		// Stretch: in a corridor with a dead end behind the object, a small stretch runs into the dead end, a large one
+		// slips past the threat towards the long open end.
+		System c; c.ResizeMap(60, 9, 16.f, 0.f, 0.f);
+		Wall(c.map, 0, 0, 59, 1); Wall(c.map, 0, 7, 59, 8); // a corridor 5 cells high, closed at both ends by the map edge
+		const float threatX = 40 * 16.f + 8.f, cy = 4 * 16.f + 8.f;
+		const Sample timid = c.QueryFlee(45 * 16.f + 8.f, cy, threatX, cy, 4.f, 0.f, 1.f);
+		const Sample bold = c.QueryFlee(45 * 16.f + 8.f, cy, threatX, cy, 4.f, 0.f, 3.f);
+		CHECK(timid.reachable && timid.vec.x > 0.5f, "stretch 1: straight away from the threat, into the dead end");
+		CHECK(bold.reachable && bold.vec.x < -0.5f, "stretch 3: past the threat, towards the far open end");
+
+		// A safe distance far beyond the map gives the same directions as "as far as possible"
+		const Sample huge = c.QueryFlee(45 * 16.f + 8.f, cy, threatX, cy, 4.f, 1e9f, 3.f);
+		const Sample unlimited = c.QueryFlee(45 * 16.f + 8.f, cy, threatX, cy, 4.f, 0.f, 3.f);
+		CHECK(huge.reachable && Dot(huge.vec, unlimited.vec.x, unlimited.vec.y) > 0.99f, "an enormous safe distance flees like no safe distance");
+
+		// Out of the threat's reach: safe at once
+		System r; r.ResizeMap(40, 30, 16.f, 0.f, 0.f);
+		Wall(r.map, 20, 0, 20, 29);
+		f = r.QueryFlee(100.f, 100.f, 500.f, 100.f, 8.f, 300.f, 1.2f);
+		CHECK(f.reachable && f.atTarget, "a threat that cannot reach the object: it is safe");
+		// No safe distance: run as far as possible, then stop
+		f = r.QueryFlee(400.f, 100.f, 500.f, 100.f, 8.f, 0.f, 1.2f);
+		CHECK(f.reachable && !f.atTarget && f.vec.x < -0.5f, "no safe distance: flees towards the farthest spot");
+		// Odd input
+		CHECK(!r.QueryFlee(NaN, 100.f, 500.f, 100.f, 8.f, 300.f, 1.2f).reachable, "a position that is not a number gives no direction");
+		f = r.QueryFlee(400.f, 100.f, 500.f, 100.f, 8.f, NaN, NaN);
+		CHECK(std::isfinite(f.vec.x) && std::isfinite(f.vec.y), "a safe distance or stretch that is not a number is handled");
+		f = r.QueryFlee(400.f, 100.f, 500.f, 100.f, 8.f, 1e30f, 1e30f);
+		CHECK(std::isfinite(f.vec.x) && std::isfinite(f.vec.y), "an enormous safe distance or stretch is handled");
+		// A fully blocked map
+		System full; full.ResizeMap(50, 50, 16.f, 0.f, 0.f);
+		Wall(full.map, 0, 0, 49, 49);
+		const auto t0 = std::chrono::steady_clock::now();
+		f = full.QueryFlee(100.f, 100.f, 300.f, 300.f, 8.f, 200.f, 1.5f);
+		CHECK(Ms(t0) < 50.0 && std::isfinite(f.vec.x), "fleeing on a fully blocked map is quick and harmless");
+		// Spread over frames
+		System b; b.ResizeMap(60, 40, 16.f, 0.f, 0.f); b.cellsPerFrame = 500;
+		bool later = false;
+		for (int i = 0; i < 40 && !later; ++i) { b.Update(); const Sample x = b.QueryFlee(560.f, 340.f, tx, ty, 8.f, 300.f, 1.2f); later = x.reachable && x.vec.x > 0.5f; }
+		CHECK(later, "with a limit on cells per frame the flee direction is ready after a few frames");
+		// Cost on a larger map
+		System big; big.ResizeMap(300, 200, 8.f, 0.f, 0.f);
+		const auto t1 = std::chrono::steady_clock::now();
+		big.QueryFlee(1200.f, 800.f, 1100.f, 800.f, 6.f, 0.f, 1.5f);
+		const double ms = Ms(t1);
+		printf("      flee field on a 300x200 map: %.2f ms\n", ms);
+		CHECK(ms < 200.0, "a flee field on a 300x200 map is quick");
+	}
+
+	printf(fails ? "\n%d FAILED\n" : "\nALL FEATURE TESTS PASSED\n", fails);
+	return fails ? 1 : 0;
+}

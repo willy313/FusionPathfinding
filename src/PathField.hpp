@@ -14,14 +14,26 @@
 
 namespace FlowPath
 {
+	// What a field leads to.
+	//  Single:  one destination cell.
+	//  Nearest: several destinations at once (all instances of an object); each cell leads to whichever is nearest by
+	//           path, and remembers which one that is.
+	//  Flee:    away from a threat: built from the threat's own field (see System::QueryFlee in FlowField.hpp).
+	enum class FieldKind : std::uint8_t { Single, Nearest, Flee };
+
+	// A cell a field grows from, with its starting cost (0 for a destination) and, for Nearest, which object it is.
+	struct Seed { int cx = 0, cy = 0; float cost = 0.f; int id = 0; };
+
 	class Field
 	{
 	public:
-		int targetCX = 0, targetCY = 0;  // the destination cell
-		int startCX = -1, startCY = -1;  // the cell the field grows from: the destination, or the nearest usable cell
-		                                 // when the destination is in a wall or too narrow for this size (-1 if none)
-		bool hasTarget = false;
+		FieldKind kind = FieldKind::Single;
+		int targetCX = 0, targetCY = 0;  // Single: the destination cell; Flee: the threat's cell
+		int startCX = -1, startCY = -1;  // Single: the cell the field grows from: the destination, or the nearest usable
+		                                 // cell when the destination is in a wall or too narrow for this size (-1 if none)
+		bool hasTarget = false;          // Single: a destination is set; Nearest and Flee: seeds have been given
 		float radius = 0.f;              // mover radius (rounded up to its size class) this field is for
+		float range = 0.f;               // in cells: cells farther than this by path are left unreached (0 = no limit)
 		std::uint64_t lastUsed = 0;      // tick of the last question asked of this field
 
 		// What the field answers with (complete once `ready`)
@@ -30,10 +42,36 @@ namespace FlowPath
 		std::shared_ptr<const std::vector<float>> cost; // the cell costs it was built with (Inf = blocked for this size)
 		bool ready = false;              // a build has completed at least once
 		std::uint32_t builtMapVersion = 0;
+		std::uint32_t builds = 0;        // completed builds (a flee field notices when its threat's field changed)
 		bool building = false;           // a (new) build is under way
 
-		void SetTarget(int cx, int cy) { targetCX = cx; targetCY = cy; hasTarget = true; }
-		bool NeedsBuild(const Map& m) const { return hasTarget && (!ready || builtMapVersion != m.version); }
+		// Nearest: per cell, which of the destinations is nearest (an index into the lists below, -1 = none)
+		std::vector<int> owner;
+		std::vector<int> seedIds;        // per destination: the id it was given (a Fixed value)
+		std::vector<int> seedStart;      // per destination: the cell it grows from (moved out of a wall if needed; -1 if none)
+		std::vector<char> seedFree;      // per destination: its own cell is usable (not in a wall, not too narrow)
+
+		// Book-keeping for System (FlowField.hpp)
+		std::vector<Seed> appliedSeeds;  // Nearest: the destinations last handed over, to notice when they move
+		std::uint64_t seedsTick = 0;     // Nearest: when they were last handed over
+		std::uint64_t seedsChecked = ~0ull; // Nearest: the tick they were last compared with the destinations' positions
+		std::uint32_t seedsMapVersion = 0; // the map version they were handed over for
+		std::uint32_t sourceBuilds = ~0u; // Flee: the threat field's `builds` this flee field was made from
+
+		void SetTarget(int cx, int cy) { kind = FieldKind::Single; targetCX = cx; targetCY = cy; hasTarget = true; }
+		// Nearest and Flee: the cells to grow from. The field is rebuilt from them by the next Step().
+		void SetSeeds(std::vector<Seed> seeds)
+		{
+			pendingSeeds.swap(seeds);
+			seedsDirty = true;
+			hasTarget = true;
+		}
+		bool NeedsBuild(const Map& m) const
+		{
+			if (!hasTarget) return false;
+			if (kind == FieldKind::Single) return !ready || builtMapVersion != m.version;
+			return seedsDirty; // Nearest and Flee are rebuilt when System hands over new seeds
+		}
 		bool BlockedAt(int idx) const { return (*cost)[idx] == Inf; }
 		bool BlockedAt(const Map& m, int cx, int cy) const { return !m.InBounds(cx, cy) || (*cost)[m.Index(cx, cy)] == Inf; }
 		bool Usable(int idx) const { return (*cost)[idx] != Inf && dist[idx] != Inf; }
@@ -43,7 +81,6 @@ namespace FlowPath
 		// on the next call, so a map that changes every frame still gets up-to-date paths.
 		std::size_t Step(const Map& m, std::size_t maxCells)
 		{
-			if (!hasTarget) return 0;
 			if (!building)
 			{
 				if (!NeedsBuild(m)) return 0;
@@ -53,6 +90,7 @@ namespace FlowPath
 			const float* const c = buildCost->data();
 			float* const fin = final_.data();
 			float* const wk = work.data();
+			int* const own = buildOwner.empty() ? nullptr : buildOwner.data();
 			std::size_t settled = 0;
 			while (queue.Size() > 0)
 			{
@@ -60,6 +98,7 @@ namespace FlowPath
 				const Node top = queue.Pop();
 				const int i = top.i;
 				if (fin[i] != Inf || top.d > wk[i]) continue; // already settled, or an outdated entry
+				if (range > 0.f && top.d > range) break;      // everything left is farther than the range
 				fin[i] = top.d;
 				++settled;
 				const int cx = i % W, cy = i / W;
@@ -90,7 +129,12 @@ namespace FlowPath
 						const float diff = std::fabs(ax - ay);
 						nd = diff >= s ? (std::min)(ax, ay) + s : (ax + ay + std::sqrt(2.f * s * s - diff * diff)) * 0.5f;
 					}
-					if (nd < wk[ni]) { wk[ni] = nd; queue.Push({ nd, ni }); }
+					if (nd < wk[ni])
+					{
+						wk[ni] = nd;
+						queue.Push({ nd, ni });
+						if (own) own[ni] = own[i]; // reached from this cell, so it leads to the same destination
+					}
 				}
 			}
 			Finish(m);
@@ -100,26 +144,28 @@ namespace FlowPath
 	private:
 		struct Node { float d; int i; };
 
-		// Bucket queue (Dial's algorithm): cells are sorted into narrow distance buckets, so adding and taking out cost
-		// the same however many cells are waiting. Cells within one bucket come out in any order, which makes distances
-		// at most one bucket width (0.02 of a cell) off: far below what steering can notice. Only a window of buckets
-		// is in use at a time (one step never costs more than the most expensive cell), so they are reused in a ring.
+		// Bucket queue (Dial's algorithm): cells are sorted into narrow cost buckets, so adding and taking out cost the
+		// same however many cells are waiting. Cells within one bucket come out in any order, which makes costs at
+		// most one bucket width off (0.02 of a cell normally): far below what steering can notice. Only a window of
+		// buckets is in use at a time (no cell waits for more than `span` beyond the one being taken out), so they
+		// are reused in a ring. Flee fields start every cell at a different cost, so their window is the whole range
+		// of starting costs; the buckets are made wider there so their number stays bounded.
 		class BucketQueue
 		{
 		public:
-			static constexpr float Width = 0.02f;
-			void Reset(float maxStep)
+			void Reset(float span)
 			{
-				ringSize = (std::size_t)std::ceil(maxStep / Width) + 3;
-				if (buckets.size() < ringSize) buckets.resize(ringSize);
-				for (std::size_t i = 0; i < ringSize; ++i) buckets[i].clear();
+				width = (std::max)(0.02f, span / 262144.f);
+				ringSize = (std::size_t)std::ceil(span / width) + 3;
+				buckets.assign(ringSize, std::vector<Node>());
 				current = 0; size = 0;
 			}
 			std::size_t Size() const { return size; }
 			void Push(const Node& n)
 			{
-				std::size_t b = (std::size_t)(n.d / Width);
-				if (b < current) b = current; // never behind the bucket being emptied
+				std::size_t b = (std::size_t)(n.d / width);
+				if (size == 0) current = b;   // nothing waiting: start the window here
+				else if (b < current) b = current; // never behind the bucket being emptied
 				buckets[b % ringSize].push_back(n);
 				++size;
 			}
@@ -133,13 +179,19 @@ namespace FlowPath
 			}
 		private:
 			std::vector<std::vector<Node>> buckets;
+			float width = 0.02f;
 			std::size_t ringSize = 1, current = 0, size = 0;
 		};
 
+		std::vector<Seed> pendingSeeds;  // Nearest and Flee: seeds for the next build
+		bool seedsDirty = false;
 		std::shared_ptr<const std::vector<float>> buildCost;
 		std::uint32_t buildMapVersion = 0;
 		std::vector<float> final_;   // settled costs (Inf until a cell is reached)
 		std::vector<float> work;     // best costs found so far
+		std::vector<int> buildOwner; // Nearest: which destination each cell was reached from
+		std::vector<int> buildIds, buildStart;
+		std::vector<char> buildFree;
 		BucketQueue queue;
 
 		void StartBuild(const Map& m)
@@ -153,27 +205,66 @@ namespace FlowPath
 			final_.assign(n, Inf);
 			float maxStep = 1.f;
 			for (float v : c) if (v != Inf && v > maxStep) maxStep = v;
-			queue.Reset(maxStep);
-			// If the destination cell itself is blocked (the target stands in a wall), grow from the nearest free cell.
-			int sx = targetCX, sy = targetCY;
-			const bool found = NearestCell(m, sx, sy, (std::max)(m.width, m.height), [&c](int i) { return c[i] != Inf; });
-			startCX = found ? sx : -1; startCY = found ? sy : -1;
-			if (found)
+
+			std::vector<Seed> seeds;
+			if (kind == FieldKind::Single) { Seed one; one.cx = targetCX; one.cy = targetCY; seeds.push_back(one); }
+			else { seeds.swap(pendingSeeds); seedsDirty = false; }
+			float maxSeed = 0.f;
+			for (const Seed& sd : seeds) if (sd.cost > maxSeed && sd.cost != Inf) maxSeed = sd.cost;
+			queue.Reset(maxStep + maxSeed);
+			buildIds.clear(); buildStart.clear(); buildFree.clear();
+			if (kind == FieldKind::Nearest) buildOwner.assign(n, -1); else buildOwner.clear();
+
+			// A destination in a wall (or somewhere too narrow for this size) grows from the nearest usable cell
+			// instead: anywhere on the map for a single destination, close by for one of several.
+			const int nearby = 4 + 2 * (int)std::ceil(radius / m.cellSize);
+			const int searchRing = kind == FieldKind::Single ? (std::max)(m.width, m.height) : nearby;
+			const auto free = [&c](int i) { return c[i] != Inf; };
+			for (const Seed& sd : seeds)
 			{
-				work[m.Index(sx, sy)] = 0.f;
-				queue.Push({ 0.f, m.Index(sx, sy) });
+				if (!(sd.cost >= 0.f) || sd.cost == Inf) continue;
+				int sx = (std::min)((std::max)(sd.cx, 0), m.width - 1), sy = (std::min)((std::max)(sd.cy, 0), m.height - 1);
+				const bool onMap = sx == sd.cx && sy == sd.cy;
+				const bool isFree = onMap && free(m.Index(sx, sy));
+				bool found = isFree;
+				if (!isFree && kind != FieldKind::Flee) found = NearestCell(m, sx, sy, searchRing, free);
+				const int label = (int)buildIds.size();
+				if (kind != FieldKind::Flee) // (a flee field seeds every cell: no need to keep track of each)
+				{
+					buildIds.push_back(sd.id);
+					buildFree.push_back(isFree ? 1 : 0);
+					buildStart.push_back(found ? m.Index(sx, sy) : -1);
+				}
+				if (!found) continue;
+				const int idx = m.Index(sx, sy);
+				if (sd.cost < work[idx])
+				{
+					work[idx] = sd.cost;
+					queue.Push({ sd.cost, idx });
+					if (!buildOwner.empty() && buildOwner[idx] < 0) buildOwner[idx] = label;
+				}
+			}
+			if (kind == FieldKind::Single)
+			{
+				startCX = buildStart[0] >= 0 ? buildStart[0] % m.width : -1;
+				startCY = buildStart[0] >= 0 ? buildStart[0] / m.width : -1;
 			}
 		}
 
 		void Finish(const Map& m)
 		{
 			dist.swap(final_);
-			final_ = std::vector<float>(); work = std::vector<float>(); // free the build memory
+			owner.swap(buildOwner);
+			if (kind == FieldKind::Nearest) { seedIds.swap(buildIds); seedStart.swap(buildStart); seedFree.swap(buildFree); }
+			// free the build memory
+			final_ = std::vector<float>(); work = std::vector<float>(); buildOwner = std::vector<int>();
+			queue = BucketQueue();
 			cost = buildCost;
 			buildCost.reset();
 			building = false;
 			builtMapVersion = buildMapVersion;
 			ready = true;
+			++builds;
 			ComputeDirections(m);
 		}
 
@@ -247,10 +338,22 @@ namespace FlowPath
 		return NearestCell(m, cx, cy, maxRing, [&f](int i) { return f.Usable(i); });
 	}
 
-	// Asks a field which way to go from position (px, py). (tx, ty) is the exact destination, for the final approach.
+	// Where a mover finally heads once it is close: the exact destination, or (when the destination is not usable for
+	// it) the nearest usable spot. System works this out for each kind of field.
+	struct Aim
+	{
+		bool valid = false;   // false: no final approach (flee fields, or nothing to aim at)
+		float x = 0.f, y = 0.f;
+		bool blocked = false; // the destination itself is not usable (see Sample::targetBlocked)
+	};
+
+	// Asks a field which way to go from position (px, py).
 	// Blocked and unreachable cells get no weight in the blend, so directions never lean into walls. A position inside
 	// a blocked cell is led out to the nearest usable cell, and a position outside the map is led back in.
-	inline Sample SampleField(const Map& m, const Field& f, float px, float py, float tx, float ty)
+	// `approach` (pixels, 0 = off) is for destination precision: the field then leads to a spot near the destination
+	// rather than the destination itself, so within this distance of the aim, with nothing in between, the mover
+	// heads straight for the aim instead.
+	inline Sample SampleField(const Map& m, const Field& f, float px, float py, const Aim& aim, float approach = 0.f)
 	{
 		Sample s;
 		if (!f.ready || !f.hasTarget) return s;
@@ -317,7 +420,7 @@ namespace FlowPath
 		}
 
 		s.reachable = true;
-		s.targetBlocked = f.startCX != f.targetCX || f.startCY != f.targetCY;
+		s.targetBlocked = aim.blocked;
 		s.distance = dsum * m.cellSize;
 		if (outside)
 		{
@@ -327,17 +430,31 @@ namespace FlowPath
 		}
 		const float len = std::sqrt(vx * vx + vy * vy);
 		if (len > 1e-6f) s.vec = { vx / len, vy / len };
+		if (!aim.valid) return s;
 
-		// Within half a cell of the destination: report arrival and aim at the destination itself (the exact position
-		// when it is on a free cell, otherwise the free cell the field grows from), never into a wall.
-		s.atTarget = s.distance <= m.cellSize * 0.5f;
-		if (s.atTarget && f.startCX >= 0 && !inside && !outside)
+		const auto straightTo = [](float ax, float ay, float al) { return al > 1.f ? Vec2{ ax / al, ay / al } : Vec2{ 0.f, 0.f }; };
+		const float ax = aim.x - px, ay = aim.y - py;
+		if (approach <= 0.f)
 		{
-			const bool exact = f.startCX == f.targetCX && f.startCY == f.targetCY;
-			const float ax = (exact ? tx : m.CenterX(f.startCX)) - px, ay = (exact ? ty : m.CenterY(f.startCY)) - py;
-			const float al = std::sqrt(ax * ax + ay * ay);
-			s.vec = al > 1.f ? Vec2{ ax / al, ay / al } : Vec2{ 0.f, 0.f };
+			// Within half a cell of the destination: report arrival and aim at the destination itself (the exact
+			// position when it is on a free cell, otherwise the free cell the field grows from), never into a wall.
+			s.atTarget = s.distance <= m.cellSize * 0.5f;
+			if (s.atTarget && !inside && !outside) s.vec = straightTo(ax, ay, std::sqrt(ax * ax + ay * ay));
+			return s;
 		}
+		const float al = std::sqrt(ax * ax + ay * ay);
+		// Destination precision: the field leads to a spot near the destination. Close by, with a clear straight line
+		// for this size, head straight for the aim; the distance is then the straight one.
+		if (!inside && !outside && al <= approach &&
+			LineIsClear(m, px, py, aim.x, aim.y, [&f](int i) { return f.BlockedAt(i); }))
+		{
+			s.vec = straightTo(ax, ay, al);
+			s.distance = al;
+			s.atTarget = al <= m.cellSize * 0.5f;
+			return s;
+		}
+		s.distance = (std::max)(s.distance, al); // a path is never shorter than the straight line
+		s.atTarget = false;
 		return s;
 	}
 
