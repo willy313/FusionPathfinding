@@ -21,10 +21,16 @@ for m in re.finditer(r'^\t(void|bool|float|int|const TCHAR\*)\s+(\w+)\(([^)]*)\)
 links = {k: {int(i): n for i, n in re.findall(r'Link%s\((\d+),\s*(\w+)\)' % k, cpp)} for k in ('Action', 'Condition', 'Expression')}
 TYPE = {'Integer': 'int', 'Float': 'float', 'Object': 'RunObject*', 'Text': 'constTCHAR*'}
 
+# Kept working for old events, but left out of the menus on purpose
+HIDDEN = {'Action': {4}, 'Condition': set(), 'Expression': set()}
+
 def flat_ids(menu):
     out = []
     for e in menu:
-        if isinstance(e[0], int): out.append(e[0])
+        if isinstance(e, str): continue                      # "Separator"
+        if isinstance(e[0], int):
+            if len(e) > 2 and e[2]: continue                 # greyed heading, not a real entry
+            out.append(e[0])
         else: out += flat_ids(e[1:])
     return out
 
@@ -33,7 +39,7 @@ for kind, key, menukey in (('Action', 'Actions', 'ActionMenu'), ('Condition', 'C
     if sorted(links[kind]) != list(range(len(items))):
         errors.append(f'{kind}: linked IDs {sorted(links[kind])} != 0..{len(items)-1}')
     ids = sorted(flat_ids(j[menukey]))
-    if ids != list(range(len(items))):
+    if ids != sorted(set(range(len(items))) - HIDDEN[kind]):
         errors.append(f'{kind}: menu IDs {ids} do not list every ID exactly once')
     for i, item in enumerate(items):
         fn = links[kind].get(i)

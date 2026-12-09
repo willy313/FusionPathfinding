@@ -22,6 +22,8 @@ def walk(menu, names, groups, labels, group="(top level)"):
     for e in menu:
         if e == "Separator" or e == ["Separator"]:
             out.append("---")
+        elif isinstance(e[0], int) and len(e) > 2 and e[2]:  # greyed heading
+            out.append("(" + e[1] + ")")
         elif isinstance(e[0], str):  # submenu: [name, entries...]
             out.append({"sub": e[0], "items": walk(e[1:], names, groups, labels, e[0])})
         else:  # [id, text]
@@ -47,11 +49,13 @@ def build(kind, key, menu_key):
 
 KINDS = {"Editbox Number": "spin", "Checkbox": "checkbox", "Text": "heading", "Editbox String": "edit",
          "Combo Box": "combo", "Color": "color"}
-data = {"menus": {}, "hidden": {"actions": []}}
+data = {"menus": {}, "hidden": {}}
 for kind, key, menu_key, out in [("Action", "Actions", "ActionMenu", "actions"),
                                   ("Condition", "Conditions", "ConditionMenu", "conditions"),
                                   ("Expression", "Expressions", "ExpressionMenu", "expressions")]:
     data[out], data["menus"][out] = build(kind, key, menu_key)
+    # entries kept for old events but left out of the menu: the editor leaves them out altogether
+    data["hidden"][out] = [x["fn"] for x in data[out] if x["group"] == "(not in menu)"]
 data["props"] = [{"kind": KINDS.get(p["Type"], p["Type"].lower()), "title": p["Title"], "info": p.get("Info", "")}
                  for p in LANG["Properties"]]
 

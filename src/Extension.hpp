@@ -23,8 +23,10 @@ public:
 	static const int Version = 1;
 
 	// Warning: OEFLAGS/OEPREFS cannot be freely modified when you have used them in MFAs.
-	static constexpr OEFLAGS OEFLAGS = OEFLAGS::NEVER_KILL | OEFLAGS::NEVER_SLEEP;
-	static constexpr OEPREFS OEPREFS = OEPREFS::NONE;
+	// SPRITES + MANUAL_DISPLAY_EXT: the object can draw itself, used for the on-screen debug drawing.
+	// BACK_SAVE: in Standard display mode the runtime restores what was under the drawing.
+	static constexpr OEFLAGS OEFLAGS = OEFLAGS::NEVER_KILL | OEFLAGS::NEVER_SLEEP | OEFLAGS::SPRITES | OEFLAGS::BACK_SAVE | OEFLAGS::MANUAL_DISPLAY_EXT;
+	static constexpr OEPREFS OEPREFS = OEPREFS::BACK_SAVE;
 	// If OEFLAGS::WINDOW_PROC (otherwise you can delete)
 	// static constexpr int WindowProcPriority = 100;
 	// If OEFLAGS::TEXT (otherwise you can delete)
@@ -58,6 +60,16 @@ public:
 	struct AvoidGroup { short oil; float radius; }; // radius = personal space around the hotspot (0 = the object's own size)
 	std::vector<AvoidGroup> avoidGroups;
 
+	// On-screen debug drawing (see the end of Extension.cpp): the map, and the size of chosen object types, can be shown together.
+	bool debugShowMap = false;
+	std::vector<short> debugObjects;   // object types whose pathfinding size is shown
+	bool debugWasShown = false;        // so turning it off triggers one last redraw that clears the screen
+	std::unordered_map<std::uint32_t, void*> debugBrushes; // RGBA -> 1x1 cSurface stretched over each rectangle
+	bool DebugDrawingOn() const { return debugShowMap || !debugObjects.empty(); }
+	void DebugCoverWindow();
+	void DebugDraw();
+	void DebugFreeBrushes();
+
 	// Helpers
 	// object -> hotspot position, pathfinding radius and (optionally) its current direction 0-31 (-1 if unknown)
 	bool Resolve(int fixedValue, float& x, float& y, float& radius, int* currentDirection = nullptr);
@@ -78,7 +90,7 @@ public:
 	void CreateGrid(int width, int height, int cellSize, int originX, int originY);
 	void CreateGridFitFrame(int cellSize);
 	void ClearObstacles();
-	void AddFusionObstacles();
+	void AddFusionObstacles(int layer);
 	void AddFusionObstaclesAtLayer(int layer);
 	void AddObjectsAsObstacles(RunObject* obj);
 	void RemoveObjectsAsObstacles(RunObject* obj);
@@ -90,12 +102,16 @@ public:
 	void StopObjectsAvoidingEachOther();
 	void SetCellsPerFrame(int cells);
 	void RescanFusionObstaclesInArea(int x, int y, int width, int height, int layer);
-	void RescanAllFusionObstacles();
+	void RescanAllFusionObstacles(int layer);
 	void SetFusionObstaclePrecision(int precision);
 	void SetPathfindingSizePercent(int percent);
 	void SetLogFile(const TCHAR* path);
 	void DebugSaveGridImage(const TCHAR* path);
 	void DebugSaveBoundaryImage(RunObject* obj, const TCHAR* path);
+	void RemoveBackdropObstacles();
+	void RemovePersonalSpace(RunObject* obj);
+	void DebugShowMap(int on);
+	void DebugShowObject(RunObject* obj, int on);
 
 	// Conditions
 	bool PositionIsBlocked(int x, int y);

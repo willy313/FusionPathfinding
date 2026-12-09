@@ -11,14 +11,14 @@ Add one **Directional pathfinder** object to the frame, then:
 
 ```
 * Start of Frame
-    Directional pathfinder : Add Fusion obstacles to the grid (all layers)
+    Directional pathfinder : Add backdrops on layer -1 as obstacles   <- -1 = all layers
     Directional pathfinder : Add Wall as obstacles            <- only for walls that are active objects
 
 * Always
     Enemy : Set direction to Direction("Directional pathfinder", Fixed("Enemy"), Fixed("Player"), 32)
 ```
 
-That is all. The extension reads each enemy's position and size by itself, so there is no padding to type in and no target ID. Put each moving object's **hotspot at its centre**.
+That is all. (Or tick **Add backdrops as obstacles on start** in the properties instead of the first line.) The extension reads each enemy's position and size by itself, so there is no padding to type in and no target ID. Put each moving object's **hotspot at its centre**.
 
 `Direction(..., 32)` returns Fusion's own direction number (0-31), so it goes straight into **Set direction**. If there is no path, or the object has already arrived, it returns the object's own current direction, so the object keeps its heading.
 
@@ -31,19 +31,21 @@ That is all. The extension reads each enemy's position and size by itself, so th
 For custom movements (Mover with an angle, physics, your own speed code) use `360`, or `DirectionAt` with positions.
 
 ## How it works
-- **Grid:** the frame is divided into cells (16 px by default). Obstacles mark cells as blocked.
+- **Map and cells:** pathfinding sees the frame as cells (16 px by default), like pixels in a low-resolution image. Obstacles mark cells as blocked. The cell size is the pathfinding resolution: smaller cells follow walls more precisely but are slower.
 - **Fields on demand:** the first time somebody asks for a path to a spot, the extension builds one field for that spot and keeps it. Every object heading for the same cell with the same size reuses it. A target that moves to a new cell gets a new field (a handful are cached; unused ones are dropped).
 - **Object size:** the radius comes from the moving object itself: the distance from its hotspot to the farthest corner of its image. Cells closer to a wall than that radius are blocked, and the area out to twice the radius costs more to cross, which keeps paths off walls and corners. Objects of different sizes get slightly different fields automatically. Gaps too narrow for an object are closed to it.
 - **Cost:** a direction lookup is a constant-time read, however many objects ask.
 
 ## Obstacles
-| Action | Use |
+| Action (menu: Obstacles) | Use |
 |---|---|
-| Add Fusion obstacles to the grid (all layers) | Copies Fusion's own obstacle objects (backdrops set to Obstacle). Also available as an editor property ("Import Fusion obstacles on start") |
-| Add Fusion obstacles on layer | Same, for one layer (untested in this version, test it first) |
+| Add backdrops as obstacles (layer) | Backdrops whose obstacle type is Obstacle. Layer 1 is the first layer, -1 = all layers. Also available as the property "Add backdrops as obstacles on start" (all layers) |
 | Add objects as obstacles | Active objects, by their current position and size. Add them again after they move. Removing is exact, even where objects overlap |
-| Remove objects from obstacles | Takes them out again |
-| Clear all obstacles | Starts over |
+| Remove object obstacles / Remove backdrop obstacles / Remove all obstacles | Take them away again. Removing backdrop obstacles leaves object obstacles in place, and the other way round |
+| Refresh all backdrops (layer) / Refresh backdrops in an area | Only needed when backdrops change while the game runs (pasted backdrops, destructible walls): reads them again |
+| Set backdrop obstacle precision | 0 (default) = safe: a cell touching a backdrop at all is blocked, so narrow gaps may close. 1 = close: only the middle of the cell counts, so gaps keep closer to their real width. Use it **before** adding or refreshing backdrops |
+
+Layers are counted from 1, as in Fusion's layer list. Layer numbers are untested in this version: if the wrong layer is used, please report it.
 
 ## Areas to avoid (soft obstacles)
 Obstacles block. Areas to avoid only **cost extra**: units go round them when there is a reasonable way round, and cross them when there is not. Use them for hazards, a boss, a crowded spot, anything that is bad to walk through but not impossible.
@@ -51,29 +53,34 @@ Obstacles block. Areas to avoid only **cost extra**: units go round them when th
 | Action | Use |
 |---|---|
 | Add objects as areas to avoid (padding) | The object's rectangle plus the padding, in pixels, around it. Add the object again after it moves |
-| Add position as an area to avoid (padding) | A circle of the given radius at a position |
-| Remove objects from areas to avoid / Clear all areas to avoid | Take them away again |
+| Add position as an area to avoid (radius) | A circle of the given radius at a position |
+| Remove objects from areas to avoid / Remove all areas to avoid | Take them away again |
 
 Areas are part of the shared fields, so they suit things that do not move much. **Do not add the objects you are steering as areas to avoid** (the enemies themselves): each enemy would be pushed away from its own area. Use the next section for that.
 
-## Objects keeping their distance from each other (crowds)
-`Make Enemy keep their distance from each other, personal space radius 14 px` is set once. From then on every enemy instance (also ones created later) pushes its neighbours apart whenever `Direction(...)` is asked for it, and never pushes itself.
+## Personal space (crowds)
+`Give all Enemy personal space, radius 14 px` (menu: Pathfinders > Add personal space to object) is set once. From then on every enemy instance (also ones created later) pushes its neighbours apart whenever `Direction(...)` is asked for it, and never pushes itself.
 
 **Personal space is a circle around the object's centre (its hotspot)**, not an extra margin around its whole body. Two objects start pushing each other when their circles touch, and may overlap a little (about a third of the circle) when something pulls them together, such as chasing the same target. With a radius of `0` the largest circle that fits inside the object's image is used. A circle smaller than the object lets bodies overlap more; a larger one keeps them further apart.
 
-The push never drives a unit into a wall: near walls the part of the direction that points at the wall is removed. `Stop all objects keeping their distance` switches it off. Only `Direction` (the Fixed-value version) includes the push.
+The push never drives a unit into a wall: near walls the part of the direction that points at the wall is removed. All objects with personal space keep away from each other, also across object types. `Remove personal space from object` switches it off for one object type, `Remove all personal space` for all of them. Only `Direction` (the Fixed-value version) includes the push.
 
 Crowded corridors can still jam: avoidance nudges units apart, it does not plan routes for a queue.
 
-## Debug images
-Two actions write a transparent PNG that lines up with the frame (when the grid starts at 0,0), so you can see how the extension interprets your scene. Show it over the game with an **Active Picture** object: *Load picture from file*, then place it at 0,0 above your other layers.
+## Pathfinder size
+`Set size of all pathfinder objects` (menu: Pathfinders) scales the size every object is given, in percent of its own size (100 = own size). Lower it if objects should fit through narrower gaps, raise it to keep them further from walls.
+
+## Debug drawing (menu: Debug)
+Shows how the extension sees your scene, **drawn over the game while it runs**. There are two parts, which can be shown on their own or together:
 
 | Action | Shows |
 |---|---|
-| Debug: save an image of the grid | Obstacles in red, areas to avoid in blue (darker = stronger), and the cell grid |
-| Debug: save an image of the boundary of (object) | What objects of that size see: **orange** = cells their hotspot cannot enter, **yellow** = the zone where paths cost extra near walls, red and blue as above. For each selected object: a **cyan circle** for its pathfinding size, a **green circle** for its personal space (if it keeps its distance from others), its bounding box in dark red and its hotspot as a magenta cross |
+| Show map on screen (also the property "Debug: show the map on screen") | Obstacles in red, areas to avoid in blue (darker = stronger), and the cell lines |
+| Show object outline on screen (object, 1/0) | What objects of that size see: **orange** = cells their hotspot cannot enter, **yellow** = the zone where paths cost extra near walls. For each instance: a **cyan circle** for its pathfinding size, a **green circle** for its personal space (if it has one), its bounding box in dark red and its hotspot as a magenta cross. Several object types can be shown at once |
 
-The images are snapshots: call the action again to refresh it. Very large frames are shrunk so the picture stays small. Relative file names are relative to the application's folder.
+The drawing is made when Fusion draws the extension object, so objects drawn in front of it (a higher layer, or in front on the same layer) can cover it. If that happens, put the extension object on the top layer or bring it to the front.
+
+The same pictures can be saved as transparent PNG files with **Save image of the map** and **Save image of an object's outline**. They line up with the frame (when the map starts at 0,0); show one over the game with an **Active Picture** object (*Load picture from file*, placed at 0,0 above your other layers). Very large frames are shrunk so the picture stays small. Relative file names are relative to the application's folder.
 
 ## Expressions
 | Expression | Meaning |
@@ -82,26 +89,28 @@ The images are snapshots: call the action again to refresh it. Very large frames
 | `DirectionAt(ax, ay, bx, by, radius, directions)` | Same with positions and a radius you choose (no crowd avoidance); -1 when there is no path or it has arrived |
 | `PathDistance(fixedA, fixedB)` / `PathDistanceAt(...)` | Path length in pixels (slightly above the true distance near walls); -1 if there is no path |
 | `HasPath(fixedA, fixedB)` / `HasPathAt(...)` | 1 if a path exists, otherwise 0 |
-| `IsBlocked(x, y)` | 1 if the position is inside an obstacle |
-| `GridWidth`, `GridHeight`, `CellSize`, `BlockedCells`, `CachedTargets` | Information for checking your setup |
+| `IsObstacle(x, y)` | 1 if the position is inside an obstacle |
+| `HasReached(fixedA, fixedB, distance)` | 1 if object A has reached object B |
+| `MapWidth`, `MapHeight` (in cells), `CellSize` (pixels), `ObstacleCells`, `RememberedDestinations` | Information for checking your setup |
 
 `Fixed("Enemy")` is Fusion's expression for an object's unique id, found under the Enemy object's expressions.
 
 ## Tips
 - **Cell size:** 16 is a good start. Use 8 for tight spaces; larger cells are faster on huge frames.
-- **Many targets:** if lots of different targets are used at once, raise the limit by editing `maxFields` in `FlowField.hpp` (default 16), or use the "Limit pathfinding work" action to spread work over frames.
-- **Stutters:** "Limit pathfinding work to N cells per frame" spreads rebuilds over several frames (answers can then lag a little).
+- **Many targets:** if lots of different targets are used at once, raise the limit by editing `maxFields` in `FlowField.hpp` (default 16), or use "Limit path calculations per frame" to spread work over frames.
+- **Stutters:** "Limit path calculations per frame" (menu: Performance, or the property) spreads the calculations over several frames; objects keep their previous directions meanwhile.
 - **Walls from backdrops set to Obstacle do not need to be added again** unless the frame changes.
 
 ## Troubleshooting
 Show these in a String or Counter object for the object you are testing:
 - `HasPath("Directional pathfinder", Fixed("Enemy"), Fixed("Player"))`: 0 means the extension sees no route (walls, or a gap too narrow for the object).
-- `BlockedCells("Directional pathfinder")`: roughly the number of cells your walls cover. Far too many or too few points at the obstacle import.
-- `IsBlocked("Directional pathfinder", X("Enemy"), Y("Enemy"))`: 1 means the enemy's hotspot is inside an obstacle.
-- Enemy still touches walls: save a boundary image for it (see Debug images) and check that the cyan circle covers the whole body. If not, the hotspot is probably off-centre or the image size does not match the object. Use `DirectionAt` with a larger radius for a bigger margin.
+- `ObstacleCells("Directional pathfinder")`: roughly the number of cells your walls cover. Far too many or too few points at the obstacle import.
+- `IsObstacle("Directional pathfinder", X("Enemy"), Y("Enemy"))`: 1 means the enemy's hotspot is inside an obstacle.
+- Enemy still touches walls: show its outline on screen (see Debug drawing) and check that the cyan circle covers the whole body. If not, the hotspot is probably off-centre or the image size does not match the object. Use `DirectionAt` with a larger radius for a bigger margin.
 
 ## For developers
 - The core is plain C++ in `src/FlowField.hpp`. `test/test_flowfield.cpp` and `test/test_body.cpp` run in the "core-tests" CI job (or locally: `g++ -std=c++17 test/test_flowfield.cpp`). `test_body.cpp` simulates a round-bodied unit that stops when it touches a wall, like a Fusion sprite, and checks it always reaches its target.
 - `python test/check_signatures.py` compares `DarkExt.json` with the C++ declarations; it runs first in the build.
-- Do not add, rename or remove editor properties once the object has been used in a project (existing objects break). Add behaviour as actions or expressions instead.
+- Renaming an editor property keeps its saved value only if the old name is given as `OldTitle` in `DarkExt.json`.
+- `tools/MenuEditor.html` is an editor for the menus and texts; `python tools/update_menu_editor.py` refreshes it from `DarkExt.json`.
 - Keep the identifier (`FLWF`) stable, and append new actions, conditions and expressions at the end so existing projects keep working.

@@ -516,6 +516,30 @@ int main()
 		const std::vector<char> nobody = s.crowd.ReachedByClump(none);
 		CHECK(std::count(nobody.begin(), nobody.end(), (char)1) == 0, "without anybody at the destination nobody has arrived");
 	}
+	// 14b) On-screen debug drawing: obstacles become merged red rectangles, only the cells in view are drawn,
+	//      and the size layer shows the cells next to the wall that a big object cannot enter.
+	{
+		System s; s.ResizeGrid(20, 10, 16.f, 0, 0);
+		Block(s, 5, 2, 8, 2);                 // 4 obstacle cells in one row
+		s.grid.Refresh();
+		std::vector<DebugFill> fills;
+		CollectDebugCells(s.grid, true, 0.f, 0.f, 0.f, 319.f, 159.f, fills);
+		int red = 0; DebugFill wall{};
+		for (const DebugFill& f : fills) if (f.color.r == 220 && f.color.g == 40) { ++red; wall = f; }
+		CHECK(red == 1 && wall.x0 == 80 && wall.x1 == 144 && wall.y0 == 32 && wall.y1 == 48, "a row of obstacle cells is drawn as one rectangle at the right place");
+		fills.clear();
+		CollectDebugCells(s.grid, true, 0.f, 160.f, 0.f, 319.f, 159.f, fills);
+		red = 0; for (const DebugFill& f : fills) if (f.color.r == 220 && f.color.g == 40) ++red;
+		CHECK(red == 0, "cells outside the view are not drawn");
+		fills.clear();
+		CollectDebugCells(s.grid, false, 20.f, 0.f, 0.f, 319.f, 159.f, fills);
+		int orange = 0, redInSize = 0;
+		for (const DebugFill& f : fills) { if (f.color.r == 255 && f.color.g == 140) ++orange; if (f.color.r == 220 && f.color.g == 40) ++redInSize; }
+		CHECK(orange > 0 && redInSize == 0, "the size layer shows where a big object cannot go, without repeating the obstacles");
+		fills.clear();
+		CollectDebugCircle(50.f, 50.f, 10.f, Rgba{ 0, 200, 255, 255 }, fills);
+		CHECK(fills.size() >= 16, "a circle is drawn as small squares");
+	}
 	// 15) Performance: 512x512 grid, many movers asking for the same target.
 	{
 		System s; s.ResizeGrid(512, 512, 8.f, 0, 0);

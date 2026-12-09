@@ -14,53 +14,45 @@
 		},
 		"ActionMenu": [
 			[
-				"Grid",
-				[
-					0,
-					"Create grid"
-				],
-				[
-					1,
-					"Create grid covering the whole frame"
-				],
-				[
-					2,
-					"Clear all obstacles"
-				]
-			],
-			[
 				"Obstacles",
-				[
-					3,
-					"Add Fusion obstacles (all layers)"
-				],
-				[
-					4,
-					"Add Fusion obstacles on one layer"
-				],
 				[
 					5,
 					"Add objects as obstacles"
 				],
 				[
+					3,
+					"Add backdrops as obstacles"
+				],
+				"Separator",
+				[
 					6,
-					"Remove objects from obstacles"
+					"Remove object obstacles"
+				],
+				[
+					21,
+					"Remove backdrop obstacles"
+				],
+				[
+					2,
+					"Remove all obstacles"
+				],
+				"Separator",
+				[
+					17,
+					"Refresh all backdrops"
 				],
 				[
 					16,
-					"Rescan Fusion obstacles in an area"
+					"Refresh backdrops in an area"
 				],
-				[
-					17,
-					"Rescan all Fusion obstacles"
-				],
+				"Separator",
 				[
 					18,
-					"Set Fusion obstacle precision"
+					"Set backdrop obstacle precision"
 				]
 			],
 			[
-				"Areas to avoid (soft obstacles)",
+				"Areas to avoid",
 				[
 					8,
 					"Add objects as areas to avoid"
@@ -69,50 +61,90 @@
 					9,
 					"Add position as an area to avoid"
 				],
+				"Separator",
 				[
 					10,
 					"Remove objects from areas to avoid"
 				],
 				[
 					11,
-					"Clear all areas to avoid"
+					"Remove all areas to avoid"
 				]
 			],
 			[
-				"Avoid each other (crowds)",
+				"Pathfinders",
+				[
+					19,
+					"Set size of all pathfinder objects"
+				],
+				"Separator",
 				[
 					12,
-					"Make objects keep their distance from each other"
+					"Add personal space to object"
+				],
+				[
+					22,
+					"Remove personal space from object"
 				],
 				[
 					13,
-					"Stop objects keeping their distance"
+					"Remove all personal space"
 				]
 			],
+			[
+				"Map",
+				[
+					1,
+					"Map size and detail",
+					true
+				],
+				[
+					0,
+					"Rebuild map with a custom size"
+				],
+				[
+					1,
+					"Rebuild map to cover the whole frame"
+				]
+			],
+			"Separator",
 			[
 				"Performance",
 				[
 					7,
-					"Limit work per frame"
+					"Limit path calculations per frame"
 				]
 			],
 			[
 				"Debug",
 				[
+					23,
+					"On screen",
+					true
+				],
+				[
+					23,
+					"Show map on screen"
+				],
+				[
+					24,
+					"Show object outline on screen"
+				],
+				"Separator",
+				[
 					14,
-					"Debug: save grid image"
+					"Save to file",
+					true
+				],
+				[
+					14,
+					"Save image of the map"
 				],
 				[
 					15,
-					"Debug: save boundary image"
-				]
-			],
-			[
-				"Size and logging",
-				[
-					19,
-					"Set pathfinding size of objects"
+					"Save image of an object's outline"
 				],
+				"Separator",
 				[
 					20,
 					"Set log file"
@@ -121,16 +153,27 @@
 		],
 		"ConditionMenu": [
 			[
-				0,
-				"Position is inside an obstacle"
+				1,
+				"Path is clear",
+				true
 			],
 			[
 				1,
 				"All objects have a clear path"
 			],
 			[
+				5,
+				"At least one object has a clear path"
+			],
+			[
 				2,
 				"Path between positions is clear"
+			],
+			"Separator",
+			[
+				3,
+				"Destination reached",
+				true
 			],
 			[
 				3,
@@ -140,9 +183,15 @@
 				4,
 				"At least one object has reached its destination"
 			],
+			"Separator",
 			[
-				5,
-				"At least one object has a clear path"
+				0,
+				"Obstacle check",
+				true
+			],
+			[
+				0,
+				"Position is inside an obstacle"
 			]
 		],
 		"ExpressionMenu": [
@@ -181,34 +230,42 @@
 				]
 			],
 			[
-				"Grid info",
+				"Obstacles",
 				[
 					6,
-					"Is a position blocked?"
+					"Is position inside an obstacle?"
+				],
+				[
+					10,
+					"Number of cells covered by obstacles"
+				]
+			],
+			[
+				"Map",
+				[
+					7,
+					"Resolution of the pathfinding",
+					true
 				],
 				[
 					7,
-					"Grid width in cells"
+					"Map width in cells"
 				],
 				[
 					8,
-					"Grid height in cells"
+					"Map height in cells"
 				],
 				[
 					9,
 					"Cell size in pixels"
-				],
-				[
-					10,
-					"Number of blocked cells"
-				],
-				[
-					11,
-					"Number of cached targets"
 				]
 			],
 			[
-				"Log",
+				"Debug",
+				[
+					11,
+					"Number of remembered destinations"
+				],
 				[
 					12,
 					"Last error written to the log"
@@ -221,56 +278,62 @@
 		],
 		"Actions": [
 			{
-				"Title": "Create grid: %0 x %1 cells, %2 px per cell, top-left corner at (%3, %4)",
+				"Title": "Rebuild map: %0 x %1 cells of %2 px at (%3, %4) (removes all obstacles)",
 				"Parameters": [
 					[
 						"Integer",
-						"Grid width in cells"
+						"Map width in cells"
 					],
 					[
 						"Integer",
-						"Grid height in cells"
+						"Map height in cells"
 					],
 					[
 						"Integer",
-						"Cell size in pixels (smaller = more precise, slower)"
+						"Cell size in pixels (smaller = more detail, slower)"
 					],
 					[
 						"Integer",
-						"X of the grid's top-left corner (usually 0)"
+						"X of the map's top-left corner (usually 0)"
 					],
 					[
 						"Integer",
-						"Y of the grid's top-left corner (usually 0)"
+						"Y of the map's top-left corner (usually 0)"
 					]
 				]
 			},
 			{
-				"Title": "Create grid covering the whole frame, %0 px per cell",
+				"Title": "Rebuild map to cover the whole frame, cells of %0 px (removes all obstacles)",
 				"Parameters": [
 					[
 						"Integer",
-						"Cell size in pixels (smaller = more precise, slower)"
+						"Cell size in pixels (smaller = more detail, slower)"
 					]
 				]
 			},
 			{
-				"Title": "Clear all obstacles from the grid"
+				"Title": "Remove all obstacles"
 			},
 			{
-				"Title": "Add Fusion obstacles to the grid (all layers)"
-			},
-			{
-				"Title": "Add Fusion obstacles on layer %0 to the grid",
+				"Title": "Add backdrops on layer %0 as obstacles",
 				"Parameters": [
 					[
 						"Integer",
-						"Layer number to scan for obstacles"
+						"Layer (1 = first layer, -1 = all layers)"
 					]
 				]
 			},
 			{
-				"Title": "Add %0 to the grid as obstacles",
+				"Title": "Add Fusion obstacles on layer %0 to the map (old action)",
+				"Parameters": [
+					[
+						"Integer",
+						"Layer (1 = first layer, -1 = all layers)"
+					]
+				]
+			},
+			{
+				"Title": "Add %0 as obstacles",
 				"Parameters": [
 					[
 						"Object",
@@ -279,7 +342,7 @@
 				]
 			},
 			{
-				"Title": "Remove %0 from the grid's obstacles",
+				"Title": "Remove %0 from the obstacles",
 				"Parameters": [
 					[
 						"Object",
@@ -288,11 +351,11 @@
 				]
 			},
 			{
-				"Title": "Limit pathfinding work to %0 cells per frame (0 = no limit)",
+				"Title": "Limit path calculations to %0 cells per frame (0 = no limit)",
 				"Parameters": [
 					[
 						"Integer",
-						"Cells per frame (0 = no limit)"
+						"Cells per frame (0 = no limit; try 20000 if the game stutters)"
 					]
 				]
 			},
@@ -310,7 +373,7 @@
 				]
 			},
 			{
-				"Title": "Add position (%0, %1) as an area to avoid, padding %2 px",
+				"Title": "Add position (%0, %1) as an area to avoid, radius %2 px",
 				"Parameters": [
 					[
 						"Integer",
@@ -336,10 +399,10 @@
 				]
 			},
 			{
-				"Title": "Clear all areas to avoid"
+				"Title": "Remove all areas to avoid"
 			},
 			{
-				"Title": "Make %0 keep their distance from each other, personal space radius %1 px",
+				"Title": "Give all %0 personal space, radius %1 px (0 = automatic)",
 				"Parameters": [
 					[
 						"Object",
@@ -352,10 +415,10 @@
 				]
 			},
 			{
-				"Title": "Stop all objects keeping their distance from each other"
+				"Title": "Remove personal space from all objects"
 			},
 			{
-				"Title": "Debug: save an image of the grid (obstacles and areas to avoid) to %0",
+				"Title": "Debug: save an image of the map (obstacles and areas to avoid) to %0",
 				"Parameters": [
 					[
 						"Text",
@@ -364,11 +427,11 @@
 				]
 			},
 			{
-				"Title": "Debug: save an image of the boundary of %0 to %1",
+				"Title": "Debug: save an image of the outline of %0 to %1",
 				"Parameters": [
 					[
 						"Object",
-						"Objects whose boundary to show"
+						"Objects whose outline to show"
 					],
 					[
 						"Text",
@@ -377,7 +440,7 @@
 				]
 			},
 			{
-				"Title": "Rescan Fusion obstacles in the area at (%0, %1), %2 x %3 px, layer %4",
+				"Title": "Refresh backdrop obstacles in the area at (%0, %1), %2 x %3 px, layer %4",
 				"Parameters": [
 					[
 						"Integer",
@@ -397,28 +460,34 @@
 					],
 					[
 						"Integer",
-						"Layer (-1 = all layers)"
+						"Layer (1 = first layer, -1 = all layers)"
 					]
 				]
 			},
 			{
-				"Title": "Rescan all Fusion obstacles"
-			},
-			{
-				"Title": "Set Fusion obstacle precision to %0 (0 = cautious, 1 = balanced)",
+				"Title": "Refresh backdrop obstacles on layer %0",
 				"Parameters": [
 					[
 						"Integer",
-						"Precision (0 = cautious, 1 = balanced)"
+						"Layer (1 = first layer, -1 = all layers)"
 					]
 				]
 			},
 			{
-				"Title": "Set pathfinding size of objects to %0 percent",
+				"Title": "Set backdrop obstacle precision to %0 (use before adding or refreshing backdrops)",
 				"Parameters": [
 					[
 						"Integer",
-						"Percent of the object's own size (100 = own size)"
+						"0 = safe (narrow gaps may close), 1 = close (gaps keep their width)"
+					]
+				]
+			},
+			{
+				"Title": "Set size of all pathfinder objects to %0 percent of their own size",
+				"Parameters": [
+					[
+						"Integer",
+						"Percent (100 = own size; lower fits through narrower gaps)"
 					]
 				]
 			},
@@ -428,6 +497,40 @@
 					[
 						"Text",
 						"File name or path of the log file"
+					]
+				]
+			},
+			{
+				"Title": "Remove all backdrop obstacles (object obstacles stay)"
+			},
+			{
+				"Title": "Remove personal space from all %0",
+				"Parameters": [
+					[
+						"Object",
+						"Objects that stop keeping their distance"
+					]
+				]
+			},
+			{
+				"Title": "Debug: show the map on screen: %0",
+				"Parameters": [
+					[
+						"Integer",
+						"1 = show, 0 = hide"
+					]
+				]
+			},
+			{
+				"Title": "Debug: show the outline of %0 on screen: %1",
+				"Parameters": [
+					[
+						"Object",
+						"Objects whose outline to show"
+					],
+					[
+						"Integer",
+						"1 = show, 0 = hide"
 					]
 				]
 			}
@@ -668,7 +771,7 @@
 				]
 			},
 			{
-				"Title": "IsBlocked(",
+				"Title": "IsObstacle(",
 				"Returns": "Integer",
 				"Parameters": [
 					[
@@ -682,11 +785,11 @@
 				]
 			},
 			{
-				"Title": "GridWidth(",
+				"Title": "MapWidth(",
 				"Returns": "Integer"
 			},
 			{
-				"Title": "GridHeight(",
+				"Title": "MapHeight(",
 				"Returns": "Integer"
 			},
 			{
@@ -694,11 +797,11 @@
 				"Returns": "Integer"
 			},
 			{
-				"Title": "BlockedCells(",
+				"Title": "ObstacleCells(",
 				"Returns": "Integer"
 			},
 			{
-				"Title": "CachedTargets(",
+				"Title": "RememberedDestinations(",
 				"Returns": "Integer"
 			},
 			{
@@ -730,42 +833,53 @@
 		],
 		"Properties": [
 			{
-				"Title": "Cell size (pixels)",
-				"Info": "Size of one grid cell in pixels. Smaller cells follow walls more precisely but cost more to calculate. 16 works well for most games; try 8 for tight spaces.",
+				"Title": "Pathfinding resolution: cell size (pixels)",
+				"Info": "Pathfinding sees the frame as cells of this size, like pixels in a low-resolution image. Smaller cells follow walls and narrow gaps more precisely but are slower. 16 suits most games; try 8 for tight spaces.",
 				"Type": "Editbox Number",
 				"DefaultState": 16,
 				"Minimum": 2,
-				"Maximum": 512
+				"Maximum": 512,
+				"OldTitle": "Cell size (pixels)"
 			},
 			{
-				"Title": "Grid width (cells, 0 = fit frame)",
-				"Info": "Number of cells across the grid. Leave at 0 to cover the whole frame width.",
+				"Title": "Map width (cells, 0 = whole frame)",
+				"Info": "Number of cells across the map. Leave at 0 to cover the whole frame width.",
 				"Type": "Editbox Number",
 				"DefaultState": 0,
 				"Minimum": 0,
-				"Maximum": 4096
+				"Maximum": 4096,
+				"OldTitle": "Grid width (cells, 0 = fit frame)"
 			},
 			{
-				"Title": "Grid height (cells, 0 = fit frame)",
-				"Info": "Number of cells down the grid. Leave at 0 to cover the whole frame height.",
+				"Title": "Map height (cells, 0 = whole frame)",
+				"Info": "Number of cells down the map. Leave at 0 to cover the whole frame height.",
 				"Type": "Editbox Number",
 				"DefaultState": 0,
 				"Minimum": 0,
-				"Maximum": 4096
+				"Maximum": 4096,
+				"OldTitle": "Grid height (cells, 0 = fit frame)"
 			},
 			{
-				"Title": "Import Fusion obstacles on start",
-				"Info": "Tick to copy Fusion's own obstacle objects (backdrops set to Obstacle) into the grid when the frame starts. The Add Fusion obstacles action does the same at any time.",
+				"Title": "Add backdrops as obstacles on start",
+				"Info": "Tick to turn backdrops whose obstacle type is Obstacle into obstacles when the frame starts (all layers). The Add backdrops as obstacles action does the same at any time.",
+				"Type": "Checkbox",
+				"DefaultState": false,
+				"OldTitle": "Import Fusion obstacles on start"
+			},
+			{
+				"Title": "Limit path calculations (cells per frame, 0 = no limit)",
+				"Info": "Spreads path calculations over several frames when destinations move: at most this many cells are worked out per frame, and objects keep their previous directions meanwhile. 0 = no limit. Try 20000 if the game stutters.",
+				"Type": "Editbox Number",
+				"DefaultState": 0,
+				"Minimum": 0,
+				"Maximum": 10000000,
+				"OldTitle": "Cells processed per frame (0 = unlimited)"
+			},
+			{
+				"Title": "Debug: show the map on screen",
+				"Info": "Tick to draw the map over the game while it runs: obstacles in red, areas to avoid in blue, and the cell lines. The Show map on screen action turns it on and off at any time. Objects in front of this object can cover the drawing.",
 				"Type": "Checkbox",
 				"DefaultState": false
-			},
-			{
-				"Title": "Cells processed per frame (0 = unlimited)",
-				"Info": "Limits how many cells are processed each frame when targets move, spreading the work over several frames. 0 = no limit, so answers are always up to date. Try 20000 if the game stutters.",
-				"Type": "Editbox Number",
-				"DefaultState": 0,
-				"Minimum": 0,
-				"Maximum": 10000000
 			}
 		]
 	}

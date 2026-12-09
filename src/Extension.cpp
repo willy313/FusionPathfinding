@@ -44,6 +44,10 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 	LinkAction(18, SetFusionObstaclePrecision);
 	LinkAction(19, SetPathfindingSizePercent);
 	LinkAction(20, SetLogFile);
+	LinkAction(21, RemoveBackdropObstacles);
+	LinkAction(22, RemovePersonalSpace);
+	LinkAction(23, DebugShowMap);
+	LinkAction(24, DebugShowObject);
 
 	LinkCondition(0, PositionIsBlocked);
 	LinkCondition(1, PathBetweenObjectsIsClear);
@@ -69,11 +73,12 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 	LinkExpression(14, HasReached);
 
 	// Properties set in the Fusion editor
-	const int cell = (std::max)(2, (int)edPtr->Props.GetPropertyNum("Cell size (pixels)"sv));
-	int gw = (int)edPtr->Props.GetPropertyNum("Grid width (cells, 0 = fit frame)"sv);
-	int gh = (int)edPtr->Props.GetPropertyNum("Grid height (cells, 0 = fit frame)"sv);
-	sys.cellsPerFrame = (std::size_t)(std::max)(0, (int)edPtr->Props.GetPropertyNum("Cells processed per frame (0 = unlimited)"sv));
-	pendingStartImport = edPtr->Props.IsPropChecked("Import Fusion obstacles on start"sv);
+	const int cell = (std::max)(2, (int)edPtr->Props.GetPropertyNum("Pathfinding resolution: cell size (pixels)"sv));
+	int gw = (int)edPtr->Props.GetPropertyNum("Map width (cells, 0 = whole frame)"sv);
+	int gh = (int)edPtr->Props.GetPropertyNum("Map height (cells, 0 = whole frame)"sv);
+	sys.cellsPerFrame = (std::size_t)(std::max)(0, (int)edPtr->Props.GetPropertyNum("Limit path calculations (cells per frame, 0 = no limit)"sv));
+	pendingStartImport = edPtr->Props.IsPropChecked("Add backdrops as obstacles on start"sv);
+	debugShowMap = edPtr->Props.IsPropChecked("Debug: show the map on screen"sv);
 
 #ifdef _WIN32
 	// Frame size in pixels, used when width/height are 0 ("fit frame")
@@ -90,6 +95,7 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 Extension::~Extension()
 {
 	FlowLog::Mark(FlowLog::C_Destruct);
+	DebugFreeBrushes();
 	FlowLog::Info("extension destroyed");
 	FlowLog::Logger::Get().RemoveCrashHandlers();
 }
@@ -116,6 +122,16 @@ REFLAG Extension::Handle()
 	snap.fields = (int)sys.fields.size(); snap.agents = (int)sys.crowd.agents.size(); snap.groups = (int)avoidGroups.size();
 	snap.obstacleObjects = (int)objectObstacles.size(); snap.areas = (int)sys.grid.zones.size();
 	FlowLog::Logger::Get().SetSnapshot(snap);
+
+	// On-screen debug drawing: cover the window so Fusion asks us to draw, and redraw every frame.
+	// When it is turned off, one last redraw clears the screen.
+	if (DebugDrawingOn() || debugWasShown)
+	{
+		debugWasShown = DebugDrawingOn();
+		DebugCoverWindow();
+		rdPtr->get_roc()->set_changed(true);
+		return REFLAG::DISPLAY;
+	}
 	return REFLAG::NONE;
 	FP_CATCH("Handle", REFLAG::NONE)
 }
@@ -159,18 +175,17 @@ void Extension::OnFontChanged(bool colorEdit, DarkEdif::Rect * rect)
 
 void Extension::Display()
 {
-	// You should manually draw the surface(s) here.
-	// Surface::BlitToFrameWithExtEffects will let you draw with the ext's sprites/X/Y accounted for,
-	// but note you should also manage the collision mask in GetCollisionMask().
-	// If you have a single surface, and don't want simple drawing, use the GetDisplaySurface().
-	//
-	//surf->BlitToFrameWithExtEffects(this, Point { x offset, y offset });
+	// Called by Fusion when it draws this object: the on-screen debug drawing (end of this file)
+	FlowLog::Mark(FlowLog::C_Display);
+	FP_TRY
+	if (DebugDrawingOn())
+		DebugDraw();
+	FP_CATCH_VOID("Display")
 }
 
 
 void Extension::GetZoneInfos()
 {
-	LOGI(_T("##### Extension::GetZoneInfos() called.\n"));
 	// You can safely do nothing here. Some extensions do:
 	// rdPtr->get_rHo()->set_ImgWidth()/set_ImgHeight()
 	// but it is done automatically in CF2.5, so shouldn't be necessary.
@@ -218,3 +233,139 @@ long Extension::UnlinkedExpression(int ID)
 		return (long)Runtime.CopyString(_T(""));
 	return 0;
 }
+
+///
+/// ON-SCREEN DEBUG DRAWING
+///
+// Fusion only asks an object to draw itself when it is on screen, so while debug drawing is on the (invisible)
+// object is stretched over the visible window every frame. When Fusion then calls Display(), everything is drawn
+// straight onto the game window as filled rectangles: a 1x1 image of each colour, stretched over each rectangle.
+// Objects drawn in front of this object (a higher layer, or in front on the same layer) can cover the drawing.
+
+#ifdef _WIN32
+void Extension::DebugCoverWindow()
+{
+	HeaderObject* const ho = rdPtr->get_rHo();
+	const bool on = DebugDrawingOn();
+	const int w = on ? (std::max)(1, rhPtr->rh3.rh3WindowSx) : 1;
+	const int h = on ? (std::max)(1, rhPtr->rh3.rh3WindowSy) : 1;
+	ho->SetSize(w, h);
+	ho->SetPosition(rhPtr->get_WindowX() + ho->get_ImgXSpot(), rhPtr->get_WindowY() + ho->get_ImgYSpot());
+}
+
+// A 1x1 image of this colour, of a kind that can be drawn onto the game window (made once, then reused).
+static cSurface* DebugBrush(std::unordered_map<std::uint32_t, void*>& brushes, cSurface* frame, const FlowPath::Rgba& c)
+{
+	const std::uint32_t key = (std::uint32_t)c.r | ((std::uint32_t)c.g << 8) | ((std::uint32_t)c.b << 16);
+	const auto found = brushes.find(key);
+	if (found != brushes.end())
+		return (cSurface*)found->second;
+
+	// Same choice of image kind as DarkEdif's own surfaces: a texture in Direct3D modes, a plain bitmap in Standard mode.
+	SurfaceDriver driver = (SurfaceDriver)frame->GetDriver();
+	SurfaceType type = SurfaceType::HWA_ManagedTexture;
+	int depth = 24;
+	if (driver >= SurfaceDriver::Direct3D9)
+		depth = 32;
+	else if (driver == SurfaceDriver::DIB)
+		type = SurfaceType::Memory;
+
+	cSurface* brush = nullptr;
+	cSurface* proto = nullptr;
+	if (GetSurfacePrototype(&proto, depth, (int)type, (int)driver) && proto)
+	{
+		brush = NewSurface();
+		brush->Create(1, 1, proto);
+		if (brush->IsValid())
+			brush->Fill(c.r, c.g, c.b);
+		else
+		{
+			DeleteSurface(brush);
+			brush = nullptr;
+		}
+	}
+	if (!brush)
+		FlowLog::Warn("DebugBrush", "Debug drawing: could not create an image to draw with (display driver %d)", (int)driver);
+	brushes[key] = brush; // also remembers a failure, so it is not retried every frame
+	return brush;
+}
+
+void Extension::DebugFreeBrushes()
+{
+	for (auto& b : debugBrushes)
+		if (b.second)
+			DeleteSurface((cSurface*)b.second);
+	debugBrushes.clear();
+}
+
+void Extension::DebugDraw()
+{
+	cSurface* const frame = WinGetSurface((int)rhPtr->rhIdEditWin);
+	if (!frame)
+		return;
+	const int wx = rhPtr->get_WindowX(), wy = rhPtr->get_WindowY();
+	const int ww = rhPtr->rh3.rh3WindowSx, wh = rhPtr->rh3.rh3WindowSy;
+	if (ww <= 0 || wh <= 0)
+		return;
+	sys.grid.Refresh();
+
+	std::vector<FlowPath::DebugFill> fills;
+	fills.reserve(1024);
+	const float vx0 = (float)wx, vy0 = (float)wy, vx1 = (float)(wx + ww), vy1 = (float)(wy + wh);
+	if (debugShowMap)
+		FlowPath::CollectDebugCells(sys.grid, true, 0.f, vx0, vy0, vx1, vy1, fills);
+
+	// Each shown object type: cells too close to walls for its size, then per instance its pathfinding size (cyan),
+	// personal space (green), rectangle (dark red) and hotspot (magenta cross).
+	for (const short oil : debugObjects)
+	{
+		std::vector<HeaderObject*> objects;
+		float radius = 0.f;
+		for (auto pObj : DarkEdif::ObjectIterator(rhPtr, oil, DarkEdif::Selection::All))
+		{
+			if (!pObj)
+				continue;
+			HeaderObject* const ho = pObj->get_rHo();
+			if (!ho)
+				continue;
+			objects.push_back(ho);
+			radius = (std::max)(radius, PathRadius(ho, sizePercent));
+		}
+		if (radius > 0.f)
+			FlowPath::CollectDebugCells(sys.grid, false, radius, vx0, vy0, vx1, vy1, fills);
+		for (HeaderObject* const ho : objects)
+		{
+			const float x = (float)ho->get_X(), y = (float)ho->get_Y();
+			float left, top, right, bottom;
+			if (ObjectRect(rhPtr, ho, left, top, right, bottom))
+				FlowPath::CollectDebugOutline(left, top, right, bottom, FlowPath::Rgba{ 160, 0, 0, 255 }, fills);
+			FlowPath::CollectDebugCircle(x, y, PathRadius(ho, sizePercent), FlowPath::Rgba{ 0, 200, 255, 255 }, fills);
+			if (const FlowPath::Agent* agent = sys.crowd.Find(ho->GetFixedValue()))
+				FlowPath::CollectDebugCircle(agent->x, agent->y, agent->r, FlowPath::Rgba{ 60, 220, 60, 255 }, fills);
+			const FlowPath::Rgba cross{ 255, 0, 255, 255 };
+			fills.push_back({ (int)x - 4, (int)y, (int)x + 5, (int)y + 1, cross });
+			fills.push_back({ (int)x, (int)y - 4, (int)x + 1, (int)y + 5, cross });
+		}
+	}
+
+	for (const FlowPath::DebugFill& f : fills)
+	{
+		// frame -> window coordinates, cut to the window
+		const int x0 = (std::max)(f.x0 - wx, 0), y0 = (std::max)(f.y0 - wy, 0);
+		const int x1 = (std::min)(f.x1 - wx, ww), y1 = (std::min)(f.y1 - wy, wh);
+		if (x1 <= x0 || y1 <= y0 || f.color.a == 0)
+			continue;
+		cSurface* const brush = DebugBrush(debugBrushes, frame, f.color);
+		if (!brush)
+			continue;
+		// BOP_BLEND: dest = (dest * coef + src * (128 - coef)) / 128, so coef 0 is opaque
+		const bool opaque = f.color.a >= 255;
+		brush->Stretch(*frame, x0, y0, x1 - x0, y1 - y0, BlitMode::BMODE_OPAQUE,
+			opaque ? BlitOp::BOP_COPY : BlitOp::BOP_BLEND, opaque ? 0 : (LPARAM)(128 - f.color.a * 128 / 255), 0);
+	}
+}
+#else
+void Extension::DebugCoverWindow() {}
+void Extension::DebugDraw() {}
+void Extension::DebugFreeBrushes() {}
+#endif

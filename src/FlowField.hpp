@@ -986,6 +986,90 @@ namespace FlowPath
 		return img;
 	}
 
+	// ---- Debug drawing on screen --------------------------------------------------------------------------------
+	// The same picture as the debug images, as filled rectangles in frame coordinates, for the part of the frame in
+	// view. Neighbouring cells of the same colour in a row become one rectangle, so a screen takes a few hundred.
+	struct DebugFill { int x0, y0, x1, y1; Rgba color; };
+
+	// Alpha in steps of 32, so neighbouring cells merge and only a few colours are ever needed.
+	inline std::uint8_t DebugAlpha(float a) { int v = (int)(a + 16.f) / 32 * 32; return (std::uint8_t)(std::min)(255, (std::max)(32, v)); }
+	inline bool SameRgba(const Rgba& a, const Rgba& b) { return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a; }
+
+	// map: obstacles (red), areas to avoid (blue) and cell lines. radius > 0: what objects of that size see on top of
+	// the map: cells they cannot enter (orange) and the zone near walls that costs extra (yellow).
+	inline void CollectDebugCells(const Grid& g, bool map, float radius,
+		float viewX0, float viewY0, float viewX1, float viewY1, std::vector<DebugFill>& out)
+	{
+		if (g.width <= 0 || g.height <= 0 || g.cellSize <= 0.f) return;
+		const int cx0 = (std::max)(0, (int)std::floor((viewX0 - g.originX) / g.cellSize));
+		const int cy0 = (std::max)(0, (int)std::floor((viewY0 - g.originY) / g.cellSize));
+		const int cx1 = (std::min)(g.width - 1, (int)std::floor((viewX1 - g.originX) / g.cellSize));
+		const int cy1 = (std::min)(g.height - 1, (int)std::floor((viewY1 - g.originY) / g.cellSize));
+		if (cx0 > cx1 || cy0 > cy1) return;
+		auto px = [&](int cx) { return (int)std::floor(g.originX + cx * g.cellSize); };
+		auto py = [&](int cy) { return (int)std::floor(g.originY + cy * g.cellSize); };
+
+		for (int cy = cy0; cy <= cy1; ++cy)
+		{
+			Rgba run{}; int runStart = -1;
+			auto flush = [&](int cxEnd) { if (runStart >= 0 && run.a) out.push_back({ px(runStart), py(cy), px(cxEnd), py(cy + 1), run }); runStart = -1; };
+			for (int cx = cx0; cx <= cx1; ++cx)
+			{
+				const int idx = g.Index(cx, cy);
+				Rgba c{};
+				if (map)
+				{
+					if (g.raw[idx]) c = Rgba{ 220, 40, 40, 160 };                                      // obstacle
+					else
+					{
+						const float area = g.AreaExtraFor(idx);
+						if (area > 0.01f) c = Rgba{ 40, 90, 255, DebugAlpha(160.f * (std::min)(1.f, area / Grid::AvoidCost)) }; // area to avoid
+					}
+				}
+				else if (radius > 0.f && !g.raw[idx])
+				{
+					if (g.BlockedFor(idx, radius)) c = Rgba{ 255, 140, 0, 128 };                        // too close to a wall for this size
+					else
+					{
+						const float wall = g.WallExtraFor(idx, radius);
+						if (wall > 0.01f) c = Rgba{ 255, 215, 0, DebugAlpha(128.f * (std::min)(1.f, wall / Grid::SoftCost)) }; // costs extra near walls
+					}
+				}
+				if (runStart >= 0 && SameRgba(c, run)) continue;
+				flush(cx);
+				run = c; runStart = cx;
+			}
+			flush(cx1 + 1);
+		}
+
+		if (map && g.cellSize >= 6.f) // cell lines, thin and faint
+		{
+			const Rgba line{ 90, 90, 90, 64 };
+			const int top = py(cy0), bottom = py(cy1 + 1), left = px(cx0), right = px(cx1 + 1);
+			for (int cx = cx0; cx <= cx1 + 1; ++cx) out.push_back({ px(cx), top, px(cx) + 1, bottom, line });
+			for (int cy = cy0; cy <= cy1 + 1; ++cy) out.push_back({ left, py(cy), right, py(cy) + 1, line });
+		}
+	}
+
+	// A circle outline as small squares (stretching a 1x1 image is the only drawing primitive needed).
+	inline void CollectDebugCircle(float x, float y, float r, const Rgba& color, std::vector<DebugFill>& out)
+	{
+		if (!(r > 0.f) || r > 100000.f) return;
+		const int steps = (std::max)(16, (std::min)(96, (int)(r * 0.75f)));
+		for (int i = 0; i < steps; ++i)
+		{
+			const float a = 6.2831853f * (float)i / (float)steps;
+			const int qx = (int)std::lround(x + r * std::cos(a)), qy = (int)std::lround(y + r * std::sin(a));
+			out.push_back({ qx - 1, qy - 1, qx + 1, qy + 1, color });
+		}
+	}
+	inline void CollectDebugOutline(float x0, float y0, float x1, float y1, const Rgba& c, std::vector<DebugFill>& out)
+	{
+		const int l = (int)x0, t = (int)y0, r = (int)x1, b = (int)y1;
+		out.push_back({ l, t, r, t + 1, c }); out.push_back({ l, b - 1, r, b, c });
+		out.push_back({ l, t, l + 1, b, c }); out.push_back({ r - 1, t, r, b, c });
+	}
+
 	// All the fields of one extension object, created on demand and cached.
 	class System
 	{

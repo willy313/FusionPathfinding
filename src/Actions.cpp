@@ -151,6 +151,14 @@ void Extension::ImportCells(int layer, const FlowPath::CellRect& r, bool clearFi
 #endif
 }
 
+// Layers as the user counts them in Fusion (1 = first layer, -1 = all) -> Fusion's internal number (0 = first, -1 = all).
+static int FusionLayer(int userLayer, const char* where)
+{
+	if (userLayer == 0)
+		FlowLog::Warn("LayerZero", "%s: layer 0 does not exist (the first layer is 1), all layers are used", where);
+	return userLayer <= 0 ? -1 : userLayer - 1;
+}
+
 void Extension::ImportFusionObstacles(int layer)
 {
 	FlowPath::CellRect all;
@@ -158,11 +166,11 @@ void Extension::ImportFusionObstacles(int layer)
 	ImportCells(layer, all, false);
 }
 
-void Extension::AddFusionObstacles()
+void Extension::AddFusionObstacles(int layer)
 {
-	FlowLog::Mark(FlowLog::C_AddFusion);
+	FlowLog::Mark(FlowLog::C_AddFusion, layer);
 	FP_TRY
-	ImportFusionObstacles(-1);
+	ImportFusionObstacles(FusionLayer(layer, "Add backdrops as obstacles"));
 	FP_CATCH_VOID("AddFusionObstacles")
 }
 
@@ -170,7 +178,7 @@ void Extension::AddFusionObstaclesAtLayer(int layer)
 {
 	FlowLog::Mark(FlowLog::C_AddFusionLayer, layer);
 	FP_TRY
-	ImportFusionObstacles(layer);
+	ImportFusionObstacles(FusionLayer(layer, "Add Fusion obstacles on layer"));
 	FP_CATCH_VOID("AddFusionObstaclesAtLayer")
 }
 
@@ -190,18 +198,30 @@ void Extension::RescanFusionObstaclesInArea(int x, int y, int width, int height,
 		FlowLog::Warn("RescanOutside", "Rescan Fusion obstacles in area: (%d, %d) %d x %d px is outside the grid", x, y, width, height);
 		return;
 	}
-	ImportCells(layer, cells, true);
+	ImportCells(FusionLayer(layer, "Refresh backdrops in an area"), cells, true);
 	FP_CATCH_VOID("RescanFusionObstaclesInArea")
 }
 
-void Extension::RescanAllFusionObstacles()
+void Extension::RescanAllFusionObstacles(int layer)
 {
-	FlowLog::Mark(FlowLog::C_RescanAll);
+	FlowLog::Mark(FlowLog::C_RescanAll, layer);
 	FP_TRY
 	FlowPath::CellRect all;
 	all.cx0 = 0; all.cy0 = 0; all.cx1 = sys.grid.width - 1; all.cy1 = sys.grid.height - 1;
-	ImportCells(-1, all, true);
+	ImportCells(FusionLayer(layer, "Refresh all backdrops"), all, true);
 	FP_CATCH_VOID("RescanAllFusionObstacles")
+}
+
+// Forgets every backdrop obstacle; objects added as obstacles stay.
+void Extension::RemoveBackdropObstacles()
+{
+	FlowLog::Mark(FlowLog::C_RemoveBackdrops);
+	FP_TRY
+	FlowPath::CellRect all;
+	all.cx0 = 0; all.cy0 = 0; all.cx1 = sys.grid.width - 1; all.cy1 = sys.grid.height - 1;
+	sys.grid.ClearImported(all);
+	sys.grid.Refresh();
+	FP_CATCH_VOID("RemoveBackdropObstacles")
 }
 
 void Extension::SetFusionObstaclePrecision(int precision)
@@ -318,6 +338,25 @@ void Extension::MakeObjectsAvoidEachOther(RunObject*, int radius)
 	(void)radius;
 #endif
 	FP_CATCH_VOID("MakeObjectsAvoidEachOther")
+}
+
+// The object type stops keeping its distance (like Make..., it only records the type, so repeats are harmless).
+void Extension::RemovePersonalSpace(RunObject*)
+{
+	FlowLog::Mark(FlowLog::C_RemoveSpace);
+	FP_TRY
+#ifdef _WIN32
+	const short oil = Runtime.GetOIListIndexFromObjectParam(0);
+	avoidGroups.erase(std::remove_if(avoidGroups.begin(), avoidGroups.end(), [oil](const AvoidGroup& g) { return g.oil == oil; }), avoidGroups.end());
+	if (avoidGroups.empty())
+	{
+		sys.crowd.Clear();
+		sys.crowd.Rebuild();
+	}
+	else
+		RefreshAgents();
+#endif
+	FP_CATCH_VOID("RemovePersonalSpace")
 }
 
 void Extension::StopObjectsAvoidingEachOther()
@@ -440,4 +479,39 @@ void Extension::DebugSaveBoundaryImage(RunObject*, const TCHAR* path)
 	(void)path;
 #endif
 	FP_CATCH_VOID("DebugSaveBoundaryImage")
+}
+
+///
+/// ON-SCREEN DEBUG DRAWING (the drawing itself is at the end of Extension.cpp)
+///
+
+void Extension::DebugShowMap(int on)
+{
+	FlowLog::Mark(FlowLog::C_DebugShowMap, on);
+	FP_TRY
+	debugShowMap = on != 0;
+	FP_CATCH_VOID("DebugShowMap")
+}
+
+// Shows or hides the pathfinding size of an object type: records the type only, so repeats per instance are harmless.
+void Extension::DebugShowObject(RunObject*, int on)
+{
+	FlowLog::Mark(FlowLog::C_DebugShowObject, on);
+	FP_TRY
+#ifdef _WIN32
+	const short oil = Runtime.GetOIListIndexFromObjectParam(0);
+	if (oil == -1)
+	{
+		FlowLog::Warn("DebugShowNone", "Show object outline on screen: no object list for the chosen object, ignored");
+		return;
+	}
+	const auto it = std::find(debugObjects.begin(), debugObjects.end(), oil);
+	if (on && it == debugObjects.end())
+		debugObjects.push_back(oil);
+	else if (!on && it != debugObjects.end())
+		debugObjects.erase(it);
+#else
+	(void)on;
+#endif
+	FP_CATCH_VOID("DebugShowObject")
 }
