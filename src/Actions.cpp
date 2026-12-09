@@ -135,6 +135,7 @@ void Extension::ImportCells(int layer, const FlowPath::CellRect& r, bool clearFi
 
 	if (clearFirst)
 		g.ClearImported(r);
+	int found = 0;
 	for (int cy = r.cy0; cy <= r.cy1; ++cy)
 		for (int cx = r.cx0; cx <= r.cx1; ++cx)
 		{
@@ -143,9 +144,14 @@ void Extension::ImportCells(int layer, const FlowPath::CellRect& r, bool clearFi
 			// Observed in Fusion: the test returns NONZERO when the rectangle is free and 0 when it overlaps
 			// an obstacle (the opposite of what the name suggests), so a zero result means blocked.
 			if (callColMaskTestRect(ho, px, py, size, size, layer, CM_TEST_OBSTACLE_PLAN) == 0)
+			{
 				g.MarkImported(cx, cy);
+				++found;
+			}
 		}
 	g.Refresh();
+	FlowLog::Info("backdrops read: %d of %d cells hold a backdrop obstacle (layer %d internally, -1 = all; cells %d..%d x %d..%d)",
+		found, (r.cx1 - r.cx0 + 1) * (r.cy1 - r.cy0 + 1), layer, r.cx0, r.cx1, r.cy0, r.cy1);
 #else
 	(void)layer; (void)r; (void)clearFirst;
 #endif

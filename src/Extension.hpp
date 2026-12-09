@@ -64,6 +64,8 @@ public:
 	bool debugShowMap = false;
 	std::vector<short> debugObjects;   // object types whose pathfinding size is shown
 	bool debugWasShown = false;        // so turning it off triggers one last redraw that clears the screen
+	int debugFramesWithoutDisplay = 0; // frames the drawing was on without Fusion asking the object to draw
+	bool debugReported = false;        // the first drawn frame is described in the log once
 	std::unordered_map<std::uint32_t, void*> debugBrushes; // RGBA -> 1x1 cSurface stretched over each rectangle
 	bool DebugDrawingOn() const { return debugShowMap || !debugObjects.empty(); }
 	void DebugCoverWindow();

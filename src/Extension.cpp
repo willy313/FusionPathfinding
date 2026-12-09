@@ -128,6 +128,10 @@ REFLAG Extension::Handle()
 	if (DebugDrawingOn() || debugWasShown)
 	{
 		debugWasShown = DebugDrawingOn();
+		// If Fusion never asks the object to draw, say why that usually is (once): LastError$ shows it too.
+		if (debugWasShown && ++debugFramesWithoutDisplay == 60)
+			FlowLog::Error("DebugNoDisplay", "Debug drawing is on, but Fusion has not asked the object to draw for 60 frames. "
+				"If the object was in this frame before this version, delete it and insert it again; also check it is visible (not hidden by an event or at start).");
 		DebugCoverWindow();
 		rdPtr->get_roc()->set_changed(true);
 		return REFLAG::DISPLAY;
@@ -178,6 +182,7 @@ void Extension::Display()
 	// Called by Fusion when it draws this object: the on-screen debug drawing (end of this file)
 	FlowLog::Mark(FlowLog::C_Display);
 	FP_TRY
+	debugFramesWithoutDisplay = 0;
 	if (DebugDrawingOn())
 		DebugDraw();
 	FP_CATCH_VOID("Display")
@@ -243,6 +248,8 @@ long Extension::UnlinkedExpression(int ID)
 // Objects drawn in front of this object (a higher layer, or in front on the same layer) can cover the drawing.
 
 #ifdef _WIN32
+static_assert(DARKEDIF_DISPLAY_TYPE == DARKEDIF_DISPLAY_MANUAL, "Debug drawing needs the manual display type (OEFLAGS SPRITES + MANUAL_DISPLAY_EXT)");
+
 void Extension::DebugCoverWindow()
 {
 	HeaderObject* const ho = rdPtr->get_rHo();
@@ -302,7 +309,10 @@ void Extension::DebugDraw()
 {
 	cSurface* const frame = WinGetSurface((int)rhPtr->rhIdEditWin);
 	if (!frame)
+	{
+		FlowLog::Error("DebugNoFrame", "Debug drawing: could not get the game window's image to draw on");
 		return;
+	}
 	const int wx = rhPtr->get_WindowX(), wy = rhPtr->get_WindowY();
 	const int ww = rhPtr->rh3.rh3WindowSx, wh = rhPtr->rh3.rh3WindowSy;
 	if (ww <= 0 || wh <= 0)
@@ -348,6 +358,7 @@ void Extension::DebugDraw()
 		}
 	}
 
+	int drawn = 0, failed = 0;
 	for (const FlowPath::DebugFill& f : fills)
 	{
 		// frame -> window coordinates, cut to the window
@@ -360,9 +371,20 @@ void Extension::DebugDraw()
 			continue;
 		// BOP_BLEND: dest = (dest * coef + src * (128 - coef)) / 128, so coef 0 is opaque
 		const bool opaque = f.color.a >= 255;
-		brush->Stretch(*frame, x0, y0, x1 - x0, y1 - y0, BlitMode::BMODE_OPAQUE,
-			opaque ? BlitOp::BOP_COPY : BlitOp::BOP_BLEND, opaque ? 0 : (LPARAM)(128 - f.color.a * 128 / 255), 0);
+		if (brush->Stretch(*frame, x0, y0, x1 - x0, y1 - y0, BlitMode::BMODE_OPAQUE,
+			opaque ? BlitOp::BOP_COPY : BlitOp::BOP_BLEND, opaque ? 0 : (LPARAM)(128 - f.color.a * 128 / 255), 0))
+			++drawn;
+		else
+			++failed;
 	}
+	if (!debugReported)
+	{
+		debugReported = true;
+		FlowLog::Info("debug drawing: first frame drawn: window %d x %d at (%d, %d), display driver %d, surface type %d, %zu rectangles, %d drawn, %d failed",
+			ww, wh, wx, wy, (int)frame->GetDriver(), (int)frame->GetType(), fills.size(), drawn, failed);
+	}
+	if (failed)
+		FlowLog::Error("DebugDrawFail", "Debug drawing: %d of %d rectangles could not be drawn (display driver %d)", failed, drawn + failed, (int)frame->GetDriver());
 }
 #else
 void Extension::DebugCoverWindow() {}
