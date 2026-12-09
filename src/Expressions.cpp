@@ -243,11 +243,11 @@ const TCHAR* Extension::Diagnostics()
 	std::snprintf(line, sizeof line,
 		"Map: %d x %d cells of %.0f px, %d cells hold obstacles, %d objects added as obstacles, %d areas to avoid\r\n"
 		"Pathfinders: size %d%%, %d object types with personal space, %d remembered destinations\r\n"
-		"Debug drawing: map %s, %d object types shown\r\n"
+		"Debug drawing: map %s, %d object types shown, drawing with: %s\r\n"
 		"Log file: %s\r\n----\r\n",
 		sys.grid.width, sys.grid.height, sys.grid.cellSize, obstacleCells, (int)objectObstacles.size(), (int)sys.grid.zones.size(),
 		sizePercent, (int)avoidGroups.size(), (int)sys.fields.size(),
-		debugShowMap ? "on" : "off", (int)debugObjects.size(),
+		debugShowMap ? "on" : "off", (int)debugObjects.size(), debugMethodName,
 		FlowLog::Logger::Get().Path().empty() ? "none" : FlowLog::Logger::Get().Path().c_str());
 	text = line + FlowLog::Logger::Get().Text(40);
 	FP_CATCH("Diagnostics", Runtime.CopyString(_T("")))

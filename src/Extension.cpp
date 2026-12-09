@@ -262,65 +262,120 @@ void Extension::DebugCoverWindow()
 	ho->SetPosition(rhPtr->get_WindowX() + ho->get_ImgXSpot(), rhPtr->get_WindowY() + ho->get_ImgYSpot());
 }
 
-// A 1x1 image of this colour, of a kind that can be drawn onto the game window (made once, then reused).
-static cSurface* DebugBrush(std::unordered_map<std::uint32_t, void*>& brushes, cSurface* frame, const FlowPath::Rgba& c)
+// Fusion functions looked up by ordinal in mmfs2.dll, so a runtime without them still loads the extension
+// (the way DarkEdif's own Surface code finds BlitEx).
+using DebugBlitExFn = BOOL(__thiscall*)(cSurface* self, cSurface& dest, float dX, float dY, float scaleX, float scaleY,
+	int sX, int sY, int sW, int sH, LPPOINT center, float angle, BlitMode mode, BlitOp op, LPARAM effectParam, ULONG flags);
+using DebugFxFillFn = BOOL(__thiscall*)(cSurface* self, int x, int y, int w, int h, COLORREF c, BlitMode mode, COLORREF rgbaCoef);
+template<class Fn> static Fn DebugFusionFunction(int ordinal)
+{
+	const HMODULE mmfs2 = GetModuleHandle(_T("mmfs2.dll"));
+	return mmfs2 ? reinterpret_cast<Fn>(GetProcAddress(mmfs2, MAKEINTRESOURCEA(ordinal))) : nullptr;
+}
+static DebugBlitExFn DebugBlitEx() { static const DebugBlitExFn fn = DebugFusionFunction<DebugBlitExFn>(849); return fn; }
+static DebugFxFillFn DebugFxFill() { static const DebugFxFillFn fn = DebugFusionFunction<DebugFxFillFn>(1118); return fn; }
+
+// Ways to draw a rectangle onto the game window. The first frame tries them in this order and keeps the first that works.
+enum DebugMethod { DM_None = 0, DM_FxFill = 1, DM_Brush = 2, DM_SolidFill = 3, DM_Failed = -1 };
+static const char* DebugMethodName(int m)
+{
+	switch (m) {
+	case DM_FxFill: return "filled rectangles (fxFill, see-through)";
+	case DM_Brush: return "stretched 1x1 images";
+	case DM_SolidFill: return "solid filled rectangles (no see-through)";
+	default: return "none";
+	}
+}
+
+// 1x1 images of this colour: coloured in memory (a texture cannot be coloured directly in Direct3D 11), then, for
+// Direct3D, copied into a texture. Made once per colour and reused; failures are remembered too.
+static std::pair<cSurface*, cSurface*> DebugBrush(std::unordered_map<std::uint32_t, std::pair<void*, void*>>& brushes, cSurface* frame, const FlowPath::Rgba& c)
 {
 	const std::uint32_t key = (std::uint32_t)c.r | ((std::uint32_t)c.g << 8) | ((std::uint32_t)c.b << 16);
 	const auto found = brushes.find(key);
 	if (found != brushes.end())
-		return (cSurface*)found->second;
+		return { (cSurface*)found->second.first, (cSurface*)found->second.second };
 
-	// Same choice of image kind as DarkEdif's own surfaces: a texture in Direct3D modes, a plain bitmap in Standard mode.
-	SurfaceDriver driver = (SurfaceDriver)frame->GetDriver();
-	SurfaceType type = SurfaceType::HWA_ManagedTexture;
-	int depth = 24;
-	if (driver >= SurfaceDriver::Direct3D9)
-		depth = 32;
-	else if (driver == SurfaceDriver::DIB)
-		type = SurfaceType::Memory;
-
-	cSurface* brush = nullptr;
+	const SurfaceDriver driver = (SurfaceDriver)frame->GetDriver();
+	cSurface* mem = nullptr;
 	cSurface* proto = nullptr;
-	if (GetSurfacePrototype(&proto, depth, (int)type, (int)driver) && proto)
+	if (GetSurfacePrototype(&proto, 24, (int)SurfaceType::Memory, (int)SurfaceDriver::DIB) && proto)
 	{
-		brush = NewSurface();
-		brush->Create(1, 1, proto);
-		if (brush->IsValid())
+		mem = NewSurface();
+		mem->Create(1, 1, proto);
+		if (!mem->IsValid() || !mem->Fill(c.r, c.g, c.b))
 		{
-			if (!brush->Fill(c.r, c.g, c.b))
-				FlowLog::Error("DebugBrushFill", "Debug drawing: could not colour the image to draw with (display driver %d, image type %d)", (int)driver, (int)type);
-		}
-		else
-		{
-			DeleteSurface(brush);
-			brush = nullptr;
+			FlowLog::Error("DebugBrushMem", "Debug drawing: could not make a coloured image in memory");
+			DeleteSurface(mem);
+			mem = nullptr;
 		}
 	}
-	if (!brush)
-		FlowLog::Warn("DebugBrush", "Debug drawing: could not create an image to draw with (display driver %d)", (int)driver);
-	brushes[key] = brush; // also remembers a failure, so it is not retried every frame
-	return brush;
-}
-
-// In Direct3D modes the game window is a hardware surface, and only BlitEx can draw a stretched image onto it
-// (Stretch fails there). Looked up by ordinal in mmfs2.dll, the way DarkEdif's own Surface code does.
-using DebugBlitExFn = BOOL(__thiscall*)(cSurface* self, cSurface& dest, float dX, float dY, float scaleX, float scaleY,
-	int sX, int sY, int sW, int sH, LPPOINT center, float angle, BlitMode mode, BlitOp op, LPARAM effectParam, ULONG flags);
-static DebugBlitExFn DebugBlitEx()
-{
-	static DebugBlitExFn fn = []() -> DebugBlitExFn {
-		const HMODULE mmfs2 = GetModuleHandle(_T("mmfs2.dll"));
-		return mmfs2 ? reinterpret_cast<DebugBlitExFn>(GetProcAddress(mmfs2, MAKEINTRESOURCEA(849))) : nullptr;
-	}();
-	return fn;
+	cSurface* tex = nullptr;
+	if (mem && driver >= SurfaceDriver::Direct3D9)
+	{
+		proto = nullptr;
+		if (GetSurfacePrototype(&proto, 32, (int)SurfaceType::HWA_ManagedTexture, (int)driver) && proto)
+		{
+			tex = NewSurface();
+			tex->Create(1, 1, proto);
+			if (!tex->IsValid() || !mem->Blit(*tex))
+			{
+				FlowLog::Error("DebugBrushTex", "Debug drawing: could not copy the coloured image into a texture (display driver %d)", (int)driver);
+				DeleteSurface(tex);
+				tex = nullptr;
+			}
+		}
+	}
+	brushes[key] = { tex, mem };
+	return { tex, mem };
 }
 
 void Extension::DebugFreeBrushes()
 {
 	for (auto& b : debugBrushes)
-		if (b.second)
-			DeleteSurface((cSurface*)b.second);
+	{
+		if (b.second.first) DeleteSurface((cSurface*)b.second.first);
+		if (b.second.second) DeleteSurface((cSurface*)b.second.second);
+	}
 	debugBrushes.clear();
+}
+
+// Draws one rectangle (window coordinates) with the given method; false if Fusion refused.
+static bool DebugFillRect(int method, cSurface* frame, std::unordered_map<std::uint32_t, std::pair<void*, void*>>& brushes,
+	int x, int y, int w, int h, const FlowPath::Rgba& c)
+{
+	const bool opaque = c.a >= 255;
+	const COLORREF rgb = RGB(c.r, c.g, c.b);
+	switch (method)
+	{
+	case DM_FxFill:
+	{
+		const DebugFxFillFn fxFill = DebugFxFill();
+		// rgbaCoef: white keeps the colour, the high byte is the opacity
+		return fxFill && fxFill(frame, x, y, w, h, rgb, BlitMode::BMODE_OPAQUE, 0x00FFFFFFu | ((COLORREF)c.a << 24)) != FALSE;
+	}
+	case DM_Brush:
+	{
+		const auto brush = DebugBrush(brushes, frame, c);
+		// BOP_BLEND: dest = (dest * coef + src * (128 - coef)) / 128, so coef 0 is opaque
+		const BlitOp op = opaque ? BlitOp::BOP_COPY : BlitOp::BOP_BLEND;
+		const LPARAM coef = opaque ? 0 : (LPARAM)(128 - c.a * 128 / 255);
+		const DebugBlitExFn blitEx = DebugBlitEx();
+		if (blitEx && ((SurfaceDriver)frame->GetDriver() >= SurfaceDriver::Direct3D9))
+		{
+			POINT center{ 0, 0 }; // with centre (0, 0) the destination point is the top-left corner
+			for (cSurface* src : { brush.first, brush.second })
+				if (src && blitEx(src, *frame, (float)x, (float)y, (float)w, (float)h, 0, 0, 1, 1, &center, 0.f, BlitMode::BMODE_OPAQUE, op, coef, 0) != FALSE)
+					return true;
+			return false;
+		}
+		return brush.second && brush.second->Stretch(*frame, x, y, w, h, BlitMode::BMODE_OPAQUE, op, coef, 0) != FALSE;
+	}
+	case DM_SolidFill:
+		return frame->Fill(x, y, w, h, rgb) != FALSE;
+	default:
+		return false;
+	}
 }
 
 void Extension::DebugDraw()
@@ -376,12 +431,9 @@ void Extension::DebugDraw()
 		}
 	}
 
-	// Hardware window (Direct3D 9/11): BlitEx. Standard mode: Stretch.
-	const SurfaceDriver driver = (SurfaceDriver)frame->GetDriver();
-	const bool hardware = driver >= SurfaceDriver::Direct3D9 || (SurfaceType)frame->GetType() >= SurfaceType::HWA_Screen;
-	const DebugBlitExFn blitEx = hardware ? DebugBlitEx() : nullptr;
-	if (hardware && !blitEx)
-		FlowLog::Error("DebugNoBlitEx", "Debug drawing: this Fusion runtime has no BlitEx, cannot draw in Direct3D mode");
+	// The first time, find a way of drawing this Fusion runtime and display mode accept: try each on the first
+	// rectangle until one works, and report the outcome once.
+	std::string tried;
 	int drawn = 0, failed = 0;
 	for (const FlowPath::DebugFill& f : fills)
 	{
@@ -390,35 +442,36 @@ void Extension::DebugDraw()
 		const int x1 = (std::min)(f.x1 - wx, ww), y1 = (std::min)(f.y1 - wy, wh);
 		if (x1 <= x0 || y1 <= y0 || f.color.a == 0)
 			continue;
-		cSurface* const brush = DebugBrush(debugBrushes, frame, f.color);
-		if (!brush)
-			continue;
-		// BOP_BLEND: dest = (dest * coef + src * (128 - coef)) / 128, so coef 0 is opaque
-		const bool opaque = f.color.a >= 255;
-		const BlitOp op = opaque ? BlitOp::BOP_COPY : BlitOp::BOP_BLEND;
-		const LPARAM coef = opaque ? 0 : (LPARAM)(128 - f.color.a * 128 / 255);
-		bool ok;
-		if (blitEx)
+		if (debugMethod == DM_None)
 		{
-			POINT center{ 0, 0 }; // with centre (0, 0) the destination point is the top-left corner
-			ok = blitEx(brush, *frame, (float)x0, (float)y0, (float)(x1 - x0), (float)(y1 - y0), 0, 0, 1, 1,
-				&center, 0.f, BlitMode::BMODE_OPAQUE, op, coef, 0) != FALSE;
+			for (const int m : { DM_FxFill, DM_Brush, DM_SolidFill })
+			{
+				if (DebugFillRect(m, frame, debugBrushes, x0, y0, x1 - x0, y1 - y0, f.color))
+				{
+					debugMethod = m;
+					break;
+				}
+				tried += std::string(tried.empty() ? "" : ", ") + DebugMethodName(m) + " failed";
+			}
+			if (debugMethod == DM_None)
+				debugMethod = DM_Failed;
+			debugMethodName = DebugMethodName(debugMethod);
+			FlowLog::Info("debug drawing: window %d x %d, display driver %d, window surface type %d; %s%sdrawing with: %s",
+				ww, wh, (int)frame->GetDriver(), (int)frame->GetType(), tried.c_str(), tried.empty() ? "" : "; ", DebugMethodName(debugMethod));
+			if (debugMethod == DM_Failed)
+				FlowLog::Error("DebugNoMethod", "Debug drawing: none of the ways to draw work in this display mode (driver %d); try Standard or Direct3D 9 to compare", (int)frame->GetDriver());
+			++drawn;
+			continue;
 		}
-		else
-			ok = brush->Stretch(*frame, x0, y0, x1 - x0, y1 - y0, BlitMode::BMODE_OPAQUE, op, coef, 0) != FALSE;
-		if (ok)
+		if (debugMethod == DM_Failed)
+			return;
+		if (DebugFillRect(debugMethod, frame, debugBrushes, x0, y0, x1 - x0, y1 - y0, f.color))
 			++drawn;
 		else
 			++failed;
 	}
-	if (!debugReported)
-	{
-		debugReported = true;
-		FlowLog::Info("debug drawing: first frame: window %d x %d at (%d, %d), display driver %d, surface type %d, %s, %zu rectangles, %d drawn, %d failed",
-			ww, wh, wx, wy, (int)frame->GetDriver(), (int)frame->GetType(), blitEx ? "BlitEx" : "Stretch", fills.size(), drawn, failed);
-	}
 	if (failed)
-		FlowLog::Error("DebugDrawFail", "Debug drawing: %d of %d rectangles could not be drawn (display driver %d)", failed, drawn + failed, (int)frame->GetDriver());
+		FlowLog::Error("DebugDrawFail", "Debug drawing: %d of %d rectangles could not be drawn with %s", failed, drawn + failed, DebugMethodName(debugMethod));
 }
 #else
 void Extension::DebugCoverWindow() {}
