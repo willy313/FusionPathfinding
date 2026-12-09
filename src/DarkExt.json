@@ -132,20 +132,6 @@
 				],
 				"Separator",
 				[
-					14,
-					"Save to file",
-					true
-				],
-				[
-					14,
-					"Save image of the map"
-				],
-				[
-					15,
-					"Save image of an object's outline"
-				],
-				"Separator",
-				[
 					25,
 					"Clear diagnostics"
 				],
@@ -157,17 +143,17 @@
 		],
 		"ConditionMenu": [
 			[
-				1,
+				6,
 				"Path is clear",
 				true
 			],
 			[
-				1,
-				"All objects have a clear path"
+				6,
+				"Object has a clear path"
 			],
 			[
-				5,
-				"At least one object has a clear path"
+				1,
+				"All objects have a clear path"
 			],
 			[
 				2,
@@ -175,17 +161,17 @@
 			],
 			"Separator",
 			[
-				3,
+				7,
 				"Destination reached",
 				true
 			],
 			[
-				3,
-				"All objects have reached their destination"
+				7,
+				"Object has reached its destination"
 			],
 			[
-				4,
-				"At least one object has reached its destination"
+				3,
+				"All objects have reached their destination"
 			],
 			"Separator",
 			[
@@ -648,6 +634,38 @@
 					[
 						"Object",
 						"The target object"
+					]
+				]
+			},
+			{
+				"Title": "%o : %0 has a clear path to %1",
+				"Triggered": false,
+				"Parameters": [
+					[
+						"Object",
+						"Objects that want to reach the target"
+					],
+					[
+						"Object",
+						"The target object"
+					]
+				]
+			},
+			{
+				"Title": "%o : %0 has reached %1 (within %2 px)",
+				"Triggered": false,
+				"Parameters": [
+					[
+						"Object",
+						"Objects heading for the target"
+					],
+					[
+						"Object",
+						"The target object"
+					],
+					[
+						"Integer",
+						"Distance in pixels that counts as reached"
 					]
 				]
 			}

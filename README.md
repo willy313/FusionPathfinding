@@ -81,7 +81,24 @@ Shows how the extension sees your scene, **drawn over the game while it runs**. 
 
 The drawing is made when Fusion draws the extension object, so objects drawn in front of it (a higher layer, or in front on the same layer) can cover it. If that happens, put the extension object on the top layer or bring it to the front.
 
-The same pictures can be saved as transparent PNG files with **Save image of the map** and **Save image of an object's outline**. They line up with the frame (when the map starts at 0,0); show one over the game with an **Active Picture** object (*Load picture from file*, placed at 0,0 above your other layers). Very large frames are shrunk so the picture stays small. Relative file names are relative to the application's folder.
+## Conditions
+| Condition (menu) | Use |
+|---|---|
+| **Object has a clear path** (Path is clear) | Picks the instances of the first object that have a clear path to the target, like Fusion's own object conditions: the actions of the event apply to those alone. Negated, it picks the ones without a path. The event runs if at least one instance passes |
+| **Object has reached its destination** (Destination reached) | Picks the instances that are within the given distance of the target, or touch a clump of objects with personal space that is |
+| **All objects have a clear path / have reached their destination** | One yes or no for the whole group, e.g. *when all enemies have arrived, open the door*. Does not change which instances are picked |
+| **Path between positions is clear** | The same with positions and a radius you choose |
+| **Position is inside an obstacle** | Checks one position |
+
+A chasing enemy without flags or an Always event:
+
+```
+* Directional pathfinder: Enemy has a clear path to Player
++ X Directional pathfinder: Enemy has reached Player (within 25 px)      <- negated
+    Enemy : Set direction to Direction("Directional pathfinder", Fixed("Enemy"), Fixed("Player"), 32)
+```
+
+The older "At least one of ... has a clear path / has reached" conditions are no longer in the menus (the two conditions above do the same, and more); events that use them keep working.
 
 ## Expressions
 | Expression | Meaning |
@@ -112,7 +129,7 @@ Show these in a String or Counter object for the object you are testing:
 - Enemy still touches walls: show its outline on screen (see Debug drawing) and check that the cyan circle covers the whole body. If not, the hotspot is probably off-centre or the image size does not match the object. Use `DirectionAt` with a larger radius for a bigger margin.
 
 ## For developers
-- The core is plain C++ without Fusion: `src/PathMap.hpp` (the map), `src/PathField.hpp` (a path to one destination), `src/Crowd.hpp` (personal space), `src/DebugPictures.hpp` (debug images and on-screen drawing data) and `src/FlowField.hpp` (ties them together). The Fusion side is `Extension.cpp` (set-up, per-frame update, on-screen drawing), `Actions.cpp`, `Conditions.cpp` and `Expressions.cpp`; `Logger.hpp` keeps the log.
+- The core is plain C++ without Fusion: `src/PathMap.hpp` (the map), `src/PathField.hpp` (a path to one destination), `src/Crowd.hpp` (personal space), `src/DebugPictures.hpp` (on-screen drawing data) and `src/FlowField.hpp` (ties them together). The Fusion side is `Extension.cpp` (set-up, per-frame update, on-screen drawing), `Actions.cpp`, `Conditions.cpp` and `Expressions.cpp`; `Logger.hpp` keeps the log.
 - Tests (run in the "core-tests" CI job, or locally with `g++ -std=c++17 test/<name>.cpp`): `test_flowfield.cpp` (behaviour), `test_body.cpp` (a round-bodied unit that stops when it touches a wall, like a Fusion sprite, must always reach its target), `test_stress.cpp` (odd input: numbers that are not numbers, huge or blocked maps, maps that change every frame, crowds on one spot) and `test_logger.cpp`.
 - `python test/check_signatures.py` compares `DarkExt.json` with the C++ declarations; it runs first in the build.
 - Renaming an editor property keeps its saved value only if the old name is given as `OldTitle` in `DarkExt.json`.

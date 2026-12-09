@@ -22,7 +22,7 @@ links = {k: {int(i): n for i, n in re.findall(r'Link%s\((\d+),\s*(\w+)\)' % k, c
 TYPE = {'Integer': 'int', 'Float': 'float', 'Object': 'RunObject*', 'Text': 'constTCHAR*'}
 
 # Kept working for old events, but left out of the menus on purpose
-HIDDEN = {'Action': {4}, 'Condition': set(), 'Expression': set()}
+HIDDEN = {'Action': {4, 14, 15}, 'Condition': {4, 5}, 'Expression': set()}
 
 def flat_ids(menu):
     out = []

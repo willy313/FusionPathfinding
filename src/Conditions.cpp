@@ -10,6 +10,14 @@ bool Extension::PositionIsObstacle(int x, int y)
 }
 
 #ifdef _WIN32
+// Whether the condition being evaluated is negated (shown with a red X in the event editor). The condition's event
+// header sits just before its first parameter.
+static bool ConditionIsNegated(const Edif::Runtime& runtime)
+{
+	const event2* const ev = (const event2*)((const char*)runtime.ParamZero - CND_SIZE);
+	return (ev->evtFlags2 & EVFLAG2_NOT) != 0;
+}
+
 // The first selected instance of an object (an object parameter reaches a condition as an object-list number).
 static HeaderObject* FirstSelected(RunHeader* rh, int objectList)
 {
@@ -55,8 +63,95 @@ bool Extension::EvaluateObjects(int objectListA, int objectListB, int distance, 
 #endif
 }
 
-// Every picked instance has a clear path to the target. (To react to enemies one by one see the README: store
-// HasPath(...) in an alterable value and use Fusion's own condition on it, which really picks.)
+// ---- Conditions that pick ----------------------------------------------------------------------------------------
+// Like Fusion's own object conditions, these keep only the instances of the first object that pass, so the actions
+// of the event apply to those alone; negated, they keep the ones that fail. The event goes on if any instance is
+// kept. Instances of other objects are not affected.
+
+// Keeps the picked instances of objectList for which `passes` says yes (or no, when the condition is negated).
+// Returns what Fusion expects: Fusion itself flips the result of a negated condition.
+template<class Test> bool Extension::PickObjects(int objectList, Test passes)
+{
+#ifdef _WIN32
+	const bool negated = ConditionIsNegated(Runtime);
+	// The instances to keep, per object type (a qualifier such as "Group.Enemies" holds several types)
+	std::vector<std::pair<objInfoList*, std::vector<HeaderObject*>>> kept;
+	for (auto pObj : DarkEdif::ObjectIterator(rhPtr, (short)objectList, DarkEdif::Selection::Implicit))
+	{
+		HeaderObject* const ho = pObj ? pObj->get_rHo() : nullptr;
+		if (!ho)
+			continue;
+		objInfoList* const type = ho->get_OiList();
+		auto it = std::find_if(kept.begin(), kept.end(), [type](const auto& k) { return k.first == type; });
+		if (it == kept.end())
+			it = kept.insert(kept.end(), { type, {} });
+		if (passes(ho) != negated)
+			it->second.push_back(ho);
+	}
+	// Fusion's list of picked instances: the type points at the first, each instance at the next.
+	bool any = false;
+	for (const auto& k : kept)
+	{
+		objInfoList* const type = k.first;
+		const std::vector<HeaderObject*>& keep = k.second;
+		type->set_EventCount(rhPtr->GetRH2EventCount());
+		type->set_NumOfSelected((int)keep.size());
+		type->set_ListSelected(keep.empty() ? (short)-1 : keep.front()->get_Number());
+		for (std::size_t i = 0; i < keep.size(); ++i)
+			keep[i]->set_NextSelected(i + 1 < keep.size() ? keep[i + 1]->get_Number() : (short)-1);
+		any |= !keep.empty();
+	}
+	return any != negated;
+#else
+	(void)objectList; (void)passes;
+	return false;
+#endif
+}
+
+// Picks the instances that have a clear path to the target (the first picked instance of the second object).
+bool Extension::ObjectHasClearPath(int objectListA, int objectListB)
+{
+	FlowLog::Mark(FlowLog::C_CondPickPath, objectListA, objectListB);
+	FP_TRY
+#ifdef _WIN32
+	HeaderObject* const target = FirstSelected(rhPtr, objectListB);
+	if (!target)
+		return PickObjects(objectListA, [](HeaderObject*) { return false; });
+	const float bx = (float)target->get_X(), by = (float)target->get_Y();
+	return PickObjects(objectListA, [&](HeaderObject* ho) {
+		return sys.Query((float)ho->get_X(), (float)ho->get_Y(), bx, by, PathRadius(ho, sizePercent)).Clear();
+	});
+#else
+	(void)objectListA; (void)objectListB;
+	return false;
+#endif
+	FP_CATCH("ObjectHasClearPath", false)
+}
+
+// Picks the instances that have reached the target (within `distance` px, or part of a crowd clump that has).
+bool Extension::ObjectHasReached(int objectListA, int objectListB, int distance)
+{
+	FlowLog::Mark(FlowLog::C_CondPickReached, objectListA, objectListB, (float)distance);
+	FP_TRY
+#ifdef _WIN32
+	HeaderObject* const target = FirstSelected(rhPtr, objectListB);
+	if (!target)
+		return PickObjects(objectListA, [](HeaderObject*) { return false; });
+	const float bx = (float)target->get_X(), by = (float)target->get_Y();
+	const int fixedB = target->GetFixedValue();
+	return PickObjects(objectListA, [&](HeaderObject* ho) {
+		return ReachedDestination(ho->GetFixedValue(), (float)ho->get_X(), (float)ho->get_Y(), PathRadius(ho, sizePercent), fixedB, bx, by, distance);
+	});
+#else
+	(void)objectListA; (void)objectListB; (void)distance;
+	return false;
+#endif
+	FP_CATCH("ObjectHasReached", false)
+}
+
+// ---- Conditions about a whole group (they do not pick) -----------------------------------------------------------
+
+// Every picked instance has a clear path to the target.
 bool Extension::PathBetweenObjectsIsClear(int objectListA, int objectListB)
 {
 	FlowLog::Mark(FlowLog::C_CondPathObjects, objectListA, objectListB, 0.f);
@@ -65,7 +160,7 @@ bool Extension::PathBetweenObjectsIsClear(int objectListA, int objectListB)
 	FP_CATCH("PathBetweenObjectsIsClear", false)
 }
 
-// At least one picked instance has a clear path to the target.
+// At least one picked instance has a clear path to the target. (Out of the menus: "has a clear path" does this.)
 bool Extension::AnyPathBetweenObjectsIsClear(int objectListA, int objectListB)
 {
 	FlowLog::Mark(FlowLog::C_CondPathObjects, objectListA, objectListB, 1.f);
@@ -83,7 +178,7 @@ bool Extension::ObjectReachedDestination(int objectListA, int objectListB, int d
 	FP_CATCH("ObjectReachedDestination", false)
 }
 
-// At least one picked instance has reached the target.
+// At least one picked instance has reached the target. (Out of the menus: "has reached" does this.)
 bool Extension::AnyObjectReachedDestination(int objectListA, int objectListB, int distance)
 {
 	FlowLog::Mark(FlowLog::C_CondReached, objectListA, objectListB, 1.f);

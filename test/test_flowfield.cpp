@@ -373,31 +373,6 @@ int main()
 		CHECK(in1 == 0, "with the guard crowd pushes never carry a unit into a wall");
 		CHECK(mx1 <= 640.f - 6.f && my1 <= 480.f - 6.f, "with the guard units keep clear of both walls while crowding");
 	}
-	// 21) Debug images: PNG encoding and what the picture shows.
-	{
-		const char* crcIn = "123456789"; const char* adIn = "Wikipedia";
-		CHECK(Crc32((const std::uint8_t*)crcIn, 9) == 0xCBF43926u, "CRC-32 matches the standard check value");
-		CHECK(Adler32((const std::uint8_t*)adIn, 9) == 0x11E60398u, "Adler-32 matches the standard check value");
-		System s; s.ResizeMap(10, 8, 16.f, 0, 0); Block(s, 3, 3, 3, 3);
-		s.map.AddPointArea(C(8), C(5), 40.f); s.map.Refresh();
-		std::vector<DebugRect> rects = { DebugRect{ 100.f, 90.f, 130.f, 120.f, Rgba{ 160, 0, 0, 255 } } };
-		std::vector<DebugCircle> circles = { DebugCircle{ 80.f, 64.f, 30.f, Rgba{ 0, 200, 255, 255 } } };
-		DebugImage img = RenderDebugImage(s.map, 24.f, true, rects, circles);
-		auto px = [&](int x, int y) { return &img.rgba[((size_t)y * img.width + x) * 4]; };
-		CHECK(img.width == 160 && img.height == 128, "image is one pixel per frame pixel when the grid is small");
-		CHECK(px(56, 56)[0] == 220 && px(56, 56)[3] == 170, "obstacle cells are drawn red");
-		CHECK(px(72, 56)[0] == 255 && px(72, 56)[1] == 140 && px(72, 56)[3] == 150, "cells too close to the wall for the radius are drawn orange");
-		CHECK(px(8 + 3, 8 + 3)[3] == 0, "free cells far from everything stay transparent");
-		CHECK(px(8 * 16 + 5, 5 * 16 + 5)[2] > 200 && px(8 * 16 + 5, 5 * 16 + 5)[3] > 100, "areas to avoid are drawn blue");
-		CHECK(px(110, 64)[1] == 200 && px(110, 64)[2] == 255, "the radius circle is drawn");
-		CHECK(px(115, 90)[0] == 160, "bounding rectangles are drawn");
-		std::vector<std::uint8_t> png = EncodePng(img.width, img.height, img.rgba);
-		CHECK(png.size() > 100 && png[0] == 0x89 && png[1] == 'P' && png[2] == 'N' && png[3] == 'G', "PNG data starts with the PNG signature");
-		FILE* f = fopen("/tmp/fp_debug_test.png", "wb"); if (f) { fwrite(png.data(), 1, png.size(), f); fclose(f); }
-		System big; big.ResizeMap(512, 512, 16.f, 0, 0);
-		DebugImage bigImg = RenderDebugImage(big.map, 0.f, false, {}, {});
-		CHECK((double)bigImg.width * bigImg.height <= 4.1e6, "a huge frame is shrunk so the image stays small");
-	}
 	// 22) Crowd robustness: odd objects must never stall or break the crowd.
 	{
 		Crowd c; Agent good; good.id = 1; good.x = 100.f; good.y = 100.f; good.r = 14.f;

@@ -1,5 +1,4 @@
 #include "Common.hpp"
-#include <fstream>
 
 // Every action leaves a breadcrumb (what is running, for crash reports) and is wrapped in FP_TRY / FP_CATCH_VOID, so
 // a C++ exception is written to the log instead of taking Fusion down. See Logger.hpp.
@@ -451,79 +450,19 @@ void Extension::ClearDiagnostics()
 }
 
 ///
-/// DEBUG: IMAGES SAVED TO FILES
+/// REMOVED ACTIONS
 ///
-/// Pictures of how the extension sees the frame, written as transparent PNG files that line up with the frame when
-/// the map starts at 0,0. Show one over the game with an Active Picture object (Load picture from file). A file is
-/// only written when one of these actions runs.
+/// The two "save an image" debug actions wrote PNG files; the on-screen debug drawing replaces them. They are kept
+/// out of the menus, and do nothing, so that events made with them still load.
 
-#ifdef _WIN32
-static bool WriteBinaryFile(const TCHAR* path, const std::vector<std::uint8_t>& bytes)
+void Extension::DebugSaveMapImage(const TCHAR*)
 {
-	if (!path || !*path || bytes.empty())
-		return false;
-	std::ofstream file(path, std::ios::binary);
-	if (!file)
-		return false;
-	file.write((const char*)bytes.data(), (std::streamsize)bytes.size());
-	return (bool)file;
-}
-#endif
-
-// The map: obstacles (red), areas to avoid (blue) and the cell lines.
-void Extension::DebugSaveMapImage(const TCHAR* path)
-{
-	FlowLog::Mark(FlowLog::C_DebugMapImage);
-	FP_TRY
-#ifdef _WIN32
-	sys.map.Refresh();
-	const FlowPath::DebugImage img = FlowPath::RenderDebugImage(sys.map, 0.f, true, {}, {});
-	if (!WriteBinaryFile(path, FlowPath::EncodePng(img.width, img.height, img.rgba)))
-		FlowLog::Warn("DebugImageWrite", "Save an image of the map: could not write the file \"%s\"", path ? DarkEdif::TStringToUTF8(path).c_str() : "");
-#else
-	(void)path;
-#endif
-	FP_CATCH_VOID("DebugSaveMapImage")
+	FlowLog::Warn("RemovedAction", "Save an image of the map: this action has been removed, use Debug > Show map on screen");
 }
 
-// What objects of this size see: cells they cannot enter (orange), the zone near walls where paths cost extra
-// (yellow), plus a circle for each picked object's pathfinding size (cyan), its personal space (green), its
-// rectangle (dark red) and its hotspot (magenta cross).
-void Extension::DebugSaveOutlineImage(RunObject*, const TCHAR* path)
+void Extension::DebugSaveOutlineImage(RunObject*, const TCHAR*)
 {
-	FlowLog::Mark(FlowLog::C_DebugOutlineImage);
-	FP_TRY
-#ifdef _WIN32
-	Runtime.CancelRepeatingObjectAction();
-	sys.map.Refresh();
-	if (!avoidGroups.empty())
-		RefreshAgents();
-
-	const short oil = Runtime.GetOIListIndexFromObjectParam(0);
-	float radius = 0.f;
-	std::vector<FlowPath::DebugRect> rects;
-	std::vector<FlowPath::DebugCircle> circles;
-	for (auto pObj : DarkEdif::ObjectIterator(rhPtr, oil, DarkEdif::Selection::Implicit))
-	{
-		HeaderObject* const ho = pObj ? pObj->get_rHo() : nullptr;
-		if (!ho)
-			continue;
-		const float r = PathRadius(ho, sizePercent);
-		radius = (std::max)(radius, r);
-		circles.push_back({ (float)ho->get_X(), (float)ho->get_Y(), r, FlowPath::Rgba{ 0, 200, 255, 255 } });
-		if (const FlowPath::Agent* agent = sys.crowd.Find(ho->GetFixedValue()))
-			circles.push_back({ agent->x, agent->y, agent->r, FlowPath::Rgba{ 60, 220, 60, 255 } });
-		float left, top, right, bottom;
-		if (ObjectRect(rhPtr, ho, left, top, right, bottom))
-			rects.push_back({ left, top, right, bottom, FlowPath::Rgba{ 160, 0, 0, 255 } });
-	}
-	const FlowPath::DebugImage img = FlowPath::RenderDebugImage(sys.map, radius, false, rects, circles);
-	if (!WriteBinaryFile(path, FlowPath::EncodePng(img.width, img.height, img.rgba)))
-		FlowLog::Warn("DebugImageWrite", "Save an image of the outline: could not write the file \"%s\"", path ? DarkEdif::TStringToUTF8(path).c_str() : "");
-#else
-	(void)path;
-#endif
-	FP_CATCH_VOID("DebugSaveOutlineImage")
+	FlowLog::Warn("RemovedAction", "Save an image of an outline: this action has been removed, use Debug > Show object outline on screen");
 }
 
 ///

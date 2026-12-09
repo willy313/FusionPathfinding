@@ -57,6 +57,8 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 	LinkCondition(3, ObjectReachedDestination);
 	LinkCondition(4, AnyObjectReachedDestination);
 	LinkCondition(5, AnyPathBetweenObjectsIsClear);
+	LinkCondition(6, ObjectHasClearPath);
+	LinkCondition(7, ObjectHasReached);
 
 	LinkExpression(0, Direction);
 	LinkExpression(1, DirectionAt);

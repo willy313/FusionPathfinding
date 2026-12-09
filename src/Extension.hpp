@@ -97,6 +97,8 @@ public:
 	bool Resolve(int fixedValue, float& x, float& y, float& radius, int* currentDirection = nullptr);
 	// Shared by the four object conditions: reachedMode asks "reached its destination" instead of "clear path"; any asks for at least one instead of all.
 	bool EvaluateObjects(int objectListA, int objectListB, int distance, bool reachedMode, bool any);
+	// Shared by the conditions that pick: keeps the instances that pass (or fail, when negated).
+	template<class Test> bool PickObjects(int objectList, Test passes);
 	// "Has this object reached its destination?" The answer for the whole crowd, worked out once per frame and target.
 	struct ReachCache { std::uint64_t tick = ~0ull; int fixedB = 0; int distance = -1; std::size_t agents = 0; std::vector<char> reached; };
 	ReachCache reachCache;
@@ -138,6 +140,8 @@ public:
 	bool AnyPathBetweenObjectsIsClear(int objectListA, int objectListB);
 	bool AnyObjectReachedDestination(int objectListA, int objectListB, int distance);
 	bool PathBetweenPositionsIsClear(int ax, int ay, int bx, int by, int radius);
+	bool ObjectHasClearPath(int objectListA, int objectListB);
+	bool ObjectHasReached(int objectListA, int objectListB, int distance);
 
 	// Expressions
 	float Direction(int fixedA, int fixedB, int directions);
