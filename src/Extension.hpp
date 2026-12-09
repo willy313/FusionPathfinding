@@ -50,68 +50,81 @@ public:
 	// ======================================
 	// Pathfinding data
 	// ======================================
-	FlowPath::System sys;
-	bool pendingStartImport = false;   // import Fusion obstacles on the first Handle()
-	int importPrecision = 0;           // 0 = a cell is blocked if any part of it touches an obstacle; 1 = only if its central half does
-	int sizePercent = 100;             // pathfinding size of objects as a percentage of their own size
+	FlowPath::System sys;               // the map, the remembered path fields and personal space (FlowField.hpp)
+	bool readBackdropsOnStart = false;  // property: read the backdrops on the first frame (Handle)
+	int backdropPrecision = 0;          // 0 = a cell is an obstacle if any part of it touches one; 1 = only if its middle half does
+	int sizePercent = 100;              // pathfinding size of objects as a percentage of their own size
 	// Objects added as obstacles: Fixed value -> the cells they cover, so they can be moved or removed exactly.
 	std::unordered_map<int, FlowPath::CellRect> objectObstacles;
-	// Object types whose instances keep their distance from each other (see Crowd in FlowField.hpp)
-	struct AvoidGroup { short oil; float radius; }; // radius = personal space around the hotspot (0 = the object's own size)
+	// Object types whose instances keep their distance from each other (see Crowd.hpp)
+	struct AvoidGroup { short oil; float radius; }; // radius = personal space around the hotspot (0 = automatic)
 	std::vector<AvoidGroup> avoidGroups;
+	// The last time backdrops were read (shown by Diagnostics$)
+	struct BackdropRead { int count = 0, cells = 0, obstacles = 0, layer = -1; };
+	BackdropRead lastBackdropRead;
+	bool watchingCrashes = false;       // this object installed the crash handlers (only once a log file is set)
 
-	// On-screen debug drawing (see the end of Extension.cpp): the map, and the size of chosen object types, can be shown together.
+	// ======================================
+	// On-screen debug drawing (the end of Extension.cpp): the map and the outlines of chosen object types
+	// ======================================
 	bool debugShowMap = false;
-	std::vector<short> debugObjects;   // object types whose pathfinding size is shown
-	bool debugWasShown = false;        // so turning it off triggers one last redraw that clears the screen
-	int debugFramesWithoutDisplay = 0; // frames the drawing was on without Fusion asking the object to draw
+	std::vector<short> debugObjects;    // object types whose outline is shown
+	bool debugWasShown = false;         // so turning it off triggers one last redraw that clears the screen
+	int debugFramesWithoutDisplay = 0;  // frames the drawing was on without Fusion asking the object to draw
+	std::vector<FlowPath::DebugFill> debugFills; // this frame's rectangles (kept, so the memory is reused)
 	// RGB -> 1x1 images of that colour: { image for the game window (a texture in Direct3D), the same in memory }
 	std::unordered_map<std::uint32_t, std::pair<void*, void*>> debugBrushes;
+	int debugMethod = 0;                // how rectangles are drawn: 0 = not chosen yet, else one of DebugMethod in Extension.cpp
 	const char* debugMethodName = "not chosen yet"; // shown by Diagnostics$
-	int debugMethod = 0;               // how rectangles are drawn: 0 = not chosen yet, else one of DebugMethod in Extension.cpp
 	bool DebugDrawingOn() const { return debugShowMap || !debugObjects.empty(); }
 	void DebugCoverWindow();
 	void DebugDraw();
 	void DebugFreeBrushes();
 
+	// ======================================
 	// Helpers
+	// ======================================
+	void NewMap(int width, int height, int cellSize, int originX, int originY, const char* action);
+	void FrameSizeInCells(int cellSize, int& width, int& height) const;
+	void ApplyObjectObstacles(bool add);
+	void ForgetObjectObstacle(int fixedValue);
+	void ForgetDestroyedObjects();      // objects destroyed while they were obstacles or areas to avoid
+	void ReadBackdrops(int fusionLayer, const FlowPath::CellRect& area, bool clearFirst);
+	void ApplyObjectAreas(bool add, int padding);
+	void RefreshAgents();               // collects the objects with personal space at their current positions
+	void WatchForCrashes();             // installs the crash handlers once a log file is set
 	// object -> hotspot position, pathfinding radius and (optionally) its current direction 0-31 (-1 if unknown)
 	bool Resolve(int fixedValue, float& x, float& y, float& radius, int* currentDirection = nullptr);
-	void ApplyObjectObstacles(bool add);
-	void ImportFusionObstacles(int layer);
-	void ImportCells(int layer, const FlowPath::CellRect& cells, bool clearFirst);
-	void ApplyObjectZones(bool add, int padding);
 	// Shared by the four object conditions: reachedMode asks "reached its destination" instead of "clear path"; any asks for at least one instead of all.
 	bool EvaluateObjects(int objectListA, int objectListB, int distance, bool reachedMode, bool any);
-	// "Has this object reached its destination?" Crowd-wide answer for one target and distance, kept for the tick.
+	// "Has this object reached its destination?" The answer for the whole crowd, worked out once per frame and target.
 	struct ReachCache { std::uint64_t tick = ~0ull; int fixedB = 0; int distance = -1; std::size_t agents = 0; std::vector<char> reached; };
 	ReachCache reachCache;
 	const std::vector<char>& ReachedSet(int fixedB, float bx, float by, int distance);
 	bool ReachedDestination(int fixedA, float ax, float ay, float aRadius, int fixedB, float bx, float by, int distance);
-	void RefreshAgents(); // rebuilds the crowd from the current positions of all avoiding objects
 
 	// Actions
-	void CreateGrid(int width, int height, int cellSize, int originX, int originY);
-	void CreateGridFitFrame(int cellSize);
-	void ClearObstacles();
-	void AddFusionObstacles(int layer);
-	void AddFusionObstaclesAtLayer(int layer);
+	void RebuildMap(int width, int height, int cellSize, int originX, int originY);
+	void RebuildMapToFitFrame(int cellSize);
+	void RemoveAllObstacles();
+	void AddBackdropObstacles(int layer);
+	void AddBackdropObstaclesOldAction(int layer);
 	void AddObjectsAsObstacles(RunObject* obj);
 	void RemoveObjectsAsObstacles(RunObject* obj);
 	void AddObjectsToAvoid(RunObject* obj, int padding);
-	void AddPositionToAvoid(int x, int y, int padding);
+	void AddPositionToAvoid(int x, int y, int radius);
 	void RemoveObjectsToAvoid(RunObject* obj);
-	void ClearAreasToAvoid();
-	void MakeObjectsAvoidEachOther(RunObject* obj, int space);
-	void StopObjectsAvoidingEachOther();
-	void SetCellsPerFrame(int cells);
-	void RescanFusionObstaclesInArea(int x, int y, int width, int height, int layer);
-	void RescanAllFusionObstacles(int layer);
-	void SetFusionObstaclePrecision(int precision);
-	void SetPathfindingSizePercent(int percent);
+	void RemoveAllAreasToAvoid();
+	void GivePersonalSpace(RunObject* obj, int radius);
+	void RemoveAllPersonalSpace();
+	void LimitCellsPerFrame(int cells);
+	void RefreshBackdropsInArea(int x, int y, int width, int height, int layer);
+	void RefreshBackdrops(int layer);
+	void SetBackdropPrecision(int precision);
+	void SetPathfinderSizePercent(int percent);
 	void SetLogFile(const TCHAR* path);
-	void DebugSaveGridImage(const TCHAR* path);
-	void DebugSaveBoundaryImage(RunObject* obj, const TCHAR* path);
+	void DebugSaveMapImage(const TCHAR* path);
+	void DebugSaveOutlineImage(RunObject* obj, const TCHAR* path);
 	void RemoveBackdropObstacles();
 	void RemovePersonalSpace(RunObject* obj);
 	void DebugShowMap(int on);
@@ -119,7 +132,7 @@ public:
 	void ClearDiagnostics();
 
 	// Conditions
-	bool PositionIsBlocked(int x, int y);
+	bool PositionIsObstacle(int x, int y);
 	bool PathBetweenObjectsIsClear(int objectListA, int objectListB);
 	bool ObjectReachedDestination(int objectListA, int objectListB, int distance);
 	bool AnyPathBetweenObjectsIsClear(int objectListA, int objectListB);
@@ -133,12 +146,12 @@ public:
 	float PathDistanceAt(float ax, float ay, float bx, float by, float radius);
 	int HasPath(int fixedA, int fixedB);
 	int HasPathAt(float ax, float ay, float bx, float by, float radius);
-	int IsBlocked(float x, float y);
-	int GridWidth();
-	int GridHeight();
+	int IsObstacle(float x, float y);
+	int MapWidth();
+	int MapHeight();
 	int CellSize();
-	int BlockedCells();
-	int CachedTargets();
+	int ObstacleCells();
+	int RememberedDestinations();
 	int HasReached(int fixedA, int fixedB, int distance);
 	const TCHAR* LastError();
 	const TCHAR* LogPath();

@@ -64,8 +64,8 @@ int main()
 	log = Slurp(path);
 	CHECK(log.find("Test Throws: C++ exception: boom") != std::string::npos && log.find("unknown C++ exception") != std::string::npos, "caught exceptions are written to the log");
 
-	Snapshot s; s.gridW = 40; s.gridH = 30; s.cell = 16.f; s.fields = 3; L.SetSnapshot(s);
-	CHECK(L.GetSnapshot().gridW == 40 && L.GetSnapshot().fields == 3, "the state snapshot is kept for crash reports");
+	Snapshot s; s.mapW = 40; s.mapH = 30; s.cell = 16.f; s.fields = 3; L.SetSnapshot(s);
+	CHECK(L.GetSnapshot().mapW == 40 && L.GetSnapshot().fields == 3, "the state snapshot is kept for crash reports");
 
 	printf("\n%s (%d failures)\n", fails ? "SOME TESTS FAILED" : "ALL TESTS PASSED", fails);
 	return fails ? 1 : 0;

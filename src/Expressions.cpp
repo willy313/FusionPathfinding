@@ -112,8 +112,9 @@ int Extension::HasReached(int fixedA, int fixedB, int distance)
 }
 
 // ---- Direction -------------------------------------------------------------------------------------------------
-// Every expression asks the field for the target's grid cell (created on first use and shared by everyone heading
-// there), so the cost per call is constant however many objects ask.
+// Every question goes to the path field of the target's cell (made on first use and shared by everyone heading
+// there), so the cost per call stays the same however many objects ask. Asking HasPath, PathDistance and Direction
+// for the same two objects in one frame works the path out once (see System::Query).
 
 float Extension::Direction(int fixedA, int fixedB, int directions)
 {
@@ -131,7 +132,7 @@ float Extension::Direction(int fixedA, int fixedB, int directions)
 	{
 		const FlowPath::Vec2 push = sys.crowd.Separation(*self);
 		if (!FlowPath::SeparateWithoutPath(sample, push))
-			FlowPath::ApplyCrowd(sys.grid, ar, ax, ay, sample, push);
+			FlowPath::ApplyCrowd(sys.map, ar, ax, ay, sample, push);
 	}
 	const float result = FlowPath::FormatDirection(sample, directions);
 	if (result >= 0.f || currentDir < 0)
@@ -195,36 +196,35 @@ int Extension::HasPathAt(float ax, float ay, float bx, float by, float radius)
 	FP_CATCH("HasPathAt", 0)
 }
 
-// ---- Grid information (handy for checking that the grid looks the way you expect) --------------------------------
+// ---- Map information (handy for checking that the map looks the way you expect) ----------------------------------
 
-int Extension::IsBlocked(float x, float y)
+int Extension::IsObstacle(float x, float y)
 {
-	FlowLog::Mark(FlowLog::C_IsBlocked, (int)x, (int)y);
+	FlowLog::Mark(FlowLog::C_IsObstacle, (int)x, (int)y);
 	FP_TRY
-	sys.grid.Refresh();
-	return sys.grid.IsRawBlocked(sys.grid.CellX(x), sys.grid.CellY(y)) ? 1 : 0;
-	FP_CATCH("IsBlocked", 0)
+	sys.map.Refresh();
+	return sys.map.IsObstacle(sys.map.CellX(x), sys.map.CellY(y)) ? 1 : 0;
+	FP_CATCH("IsObstacle", 0)
 }
 
-int Extension::GridWidth() { return sys.grid.width; }
-int Extension::GridHeight() { return sys.grid.height; }
-int Extension::CellSize() { return (int)sys.grid.cellSize; }
+int Extension::MapWidth() { return sys.map.width; }
+int Extension::MapHeight() { return sys.map.height; }
+int Extension::CellSize() { return (int)sys.map.cellSize; }
 
-int Extension::BlockedCells()
+// How many cells hold an obstacle (a backdrop or an object).
+int Extension::ObstacleCells()
 {
 	FP_TRY
-	sys.grid.Refresh();
-	int n = 0;
-	for (std::uint8_t b : sys.grid.raw) n += b ? 1 : 0;
-	return n;
-	FP_CATCH("BlockedCells", 0)
+	sys.map.Refresh();
+	return (int)std::count_if(sys.map.obstacle.begin(), sys.map.obstacle.end(), [](std::uint8_t o) { return o != 0; });
+	FP_CATCH("ObstacleCells", 0)
 }
 
-int Extension::CachedTargets() { return (int)sys.fields.size(); }
+int Extension::RememberedDestinations() { return (int)sys.fields.size(); }
 
 // ---- Text ---------------------------------------------------------------------------------------------------------
 
-// The last error the extension wrote to its log file (empty if there was none).
+// The last error the extension logged (empty if there was none).
 const TCHAR* Extension::LastError()
 {
 	return Runtime.CopyString(DarkEdif::UTF8ToTString(FlowLog::Logger::Get().LastError()).c_str());
@@ -236,19 +236,26 @@ const TCHAR* Extension::Diagnostics()
 	FlowLog::Mark(FlowLog::C_Text);
 	std::string text;
 	FP_TRY
-	sys.grid.Refresh();
-	int obstacleCells = 0;
-	for (const std::uint8_t r : sys.grid.raw) obstacleCells += r ? 1 : 0;
-	char line[400];
+	const BackdropRead& b = lastBackdropRead;
+	char backdrops[160];
+	if (b.count == 0)
+		std::snprintf(backdrops, sizeof backdrops, "not read yet");
+	else
+		std::snprintf(backdrops, sizeof backdrops, "read %d times; last time %d of %d cells held an obstacle (%s)",
+			b.count, b.obstacles, b.cells, b.layer < 0 ? "all layers" : ("layer " + std::to_string(b.layer + 1)).c_str());
+	const std::string& logPath = FlowLog::Logger::Get().Path();
+	char line[1600];
 	std::snprintf(line, sizeof line,
 		"Map: %d x %d cells of %.0f px, %d cells hold obstacles, %d objects added as obstacles, %d areas to avoid\r\n"
+		"Backdrops: %s\r\n"
 		"Pathfinders: size %d%%, %d object types with personal space, %d remembered destinations\r\n"
 		"Debug drawing: map %s, %d object types shown, drawing with: %s\r\n"
 		"Log file: %s\r\n----\r\n",
-		sys.grid.width, sys.grid.height, sys.grid.cellSize, obstacleCells, (int)objectObstacles.size(), (int)sys.grid.zones.size(),
+		sys.map.width, sys.map.height, sys.map.cellSize, ObstacleCells(), (int)objectObstacles.size(), (int)sys.map.areas.size(),
+		backdrops,
 		sizePercent, (int)avoidGroups.size(), (int)sys.fields.size(),
 		debugShowMap ? "on" : "off", (int)debugObjects.size(), debugMethodName,
-		FlowLog::Logger::Get().Path().empty() ? "none" : FlowLog::Logger::Get().Path().c_str());
+		logPath.empty() ? "none (kept in memory only)" : logPath.c_str());
 	text = line + FlowLog::Logger::Get().Text(40);
 	FP_CATCH("Diagnostics", Runtime.CopyString(_T("")))
 	return Runtime.CopyString(DarkEdif::UTF8ToTString(text).c_str());

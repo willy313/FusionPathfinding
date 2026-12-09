@@ -32,15 +32,16 @@ For custom movements (Mover with an angle, physics, your own speed code) use `36
 
 ## How it works
 - **Map and cells:** pathfinding sees the frame as cells (16 px by default), like pixels in a low-resolution image. Obstacles mark cells as blocked. The cell size is the pathfinding resolution: smaller cells follow walls more precisely but are slower.
-- **Fields on demand:** the first time somebody asks for a path to a spot, the extension builds one field for that spot and keeps it. Every object heading for the same cell with the same size reuses it. A target that moves to a new cell gets a new field (a handful are cached; unused ones are dropped).
+- **Fields on demand:** the first time somebody asks for a path to a spot, the extension builds one field for that spot and keeps it. Every object heading for the same cell with the same size reuses it. A target that moves to a new cell gets a new field. Fields are remembered (as many as fit in 64 MB, at most 256) and forgotten when nobody has asked for them for 600 frames.
 - **Object size:** the radius comes from the moving object itself: the distance from its hotspot to the farthest corner of its image. Cells closer to a wall than that radius are blocked, and the area out to twice the radius costs more to cross, which keeps paths off walls and corners. Objects of different sizes get slightly different fields automatically. Gaps too narrow for an object are closed to it.
-- **Cost:** a direction lookup is a constant-time read, however many objects ask.
+- **Cost:** a direction lookup is a constant-time read, however many objects ask. Asking `HasPath`, `PathDistance` and `Direction` for the same two objects in one frame works the path out only once.
+- **Changes:** when obstacles change, a field is recalculated the next time it is asked for, not before. Changes that leave the map as it was (an object added again on the same spot, a refresh that finds the same backdrops) cost nothing.
 
 ## Obstacles
 | Action (menu: Obstacles) | Use |
 |---|---|
 | Add backdrops as obstacles (layer) | Backdrops whose obstacle type is Obstacle. Layer 1 is the first layer, -1 = all layers. Also available as the property "Add backdrops as obstacles on start" (all layers) |
-| Add objects as obstacles | Active objects, by their current position and size. Add them again after they move. Removing is exact, even where objects overlap |
+| Add objects as obstacles | Active objects, by their current position and size. Add them again after they move. Removing is exact, even where objects overlap. Destroyed objects are removed from the obstacles automatically |
 | Remove object obstacles / Remove backdrop obstacles / Remove all obstacles | Take them away again. Removing backdrop obstacles leaves object obstacles in place, and the other way round |
 | Refresh all backdrops (layer) / Refresh backdrops in an area | Only needed when backdrops change while the game runs (pasted backdrops, destructible walls): reads them again |
 | Set backdrop obstacle precision | 0 (default) = safe: a cell touching a backdrop at all is blocked, so narrow gaps may close. 1 = close: only the middle of the cell counts, so gaps keep closer to their real width. Use it **before** adding or refreshing backdrops |
@@ -97,7 +98,7 @@ The same pictures can be saved as transparent PNG files with **Save image of the
 
 ## Tips
 - **Cell size:** 16 is a good start. Use 8 for tight spaces; larger cells are faster on huge frames.
-- **Many targets:** if lots of different targets are used at once, raise the limit by editing `maxFields` in `FlowField.hpp` (default 16), or use "Limit path calculations per frame" to spread work over frames.
+- **Many targets:** up to 256 destinations are remembered (fewer on very large maps, to stay within 64 MB). Beyond that the least recently used is recalculated when asked for again; "Limit path calculations per frame" spreads that work over frames.
 - **Stutters:** "Limit path calculations per frame" (menu: Performance, or the property) spreads the calculations over several frames; objects keep their previous directions meanwhile.
 - **Walls from backdrops set to Obstacle do not need to be added again** unless the frame changes.
 
@@ -111,7 +112,8 @@ Show these in a String or Counter object for the object you are testing:
 - Enemy still touches walls: show its outline on screen (see Debug drawing) and check that the cyan circle covers the whole body. If not, the hotspot is probably off-centre or the image size does not match the object. Use `DirectionAt` with a larger radius for a bigger margin.
 
 ## For developers
-- The core is plain C++ in `src/FlowField.hpp`. `test/test_flowfield.cpp` and `test/test_body.cpp` run in the "core-tests" CI job (or locally: `g++ -std=c++17 test/test_flowfield.cpp`). `test_body.cpp` simulates a round-bodied unit that stops when it touches a wall, like a Fusion sprite, and checks it always reaches its target.
+- The core is plain C++ without Fusion: `src/PathMap.hpp` (the map), `src/PathField.hpp` (a path to one destination), `src/Crowd.hpp` (personal space), `src/DebugPictures.hpp` (debug images and on-screen drawing data) and `src/FlowField.hpp` (ties them together). The Fusion side is `Extension.cpp` (set-up, per-frame update, on-screen drawing), `Actions.cpp`, `Conditions.cpp` and `Expressions.cpp`; `Logger.hpp` keeps the log.
+- Tests (run in the "core-tests" CI job, or locally with `g++ -std=c++17 test/<name>.cpp`): `test_flowfield.cpp` (behaviour), `test_body.cpp` (a round-bodied unit that stops when it touches a wall, like a Fusion sprite, must always reach its target), `test_stress.cpp` (odd input: numbers that are not numbers, huge or blocked maps, maps that change every frame, crowds on one spot) and `test_logger.cpp`.
 - `python test/check_signatures.py` compares `DarkExt.json` with the C++ declarations; it runs first in the build.
 - Renaming an editor property keeps its saved value only if the old name is given as `OldTitle` in `DarkExt.json`.
 - `tools/MenuEditor.html` is an editor for the menus and texts; `python tools/update_menu_editor.py` refreshes it from `DarkExt.json`.

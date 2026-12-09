@@ -1,16 +1,16 @@
 #pragma once
-// Error and crash logging to a text file, because Fusion often shows no message when an extension fails.
+// The extension's log, because Fusion often shows no message when an extension fails.
 //
+//  - The log is kept in memory (the last 200 lines) and shown by the Diagnostics$ expression. Nothing is written to
+//    disk unless the "Also write the log to a file" action has set a file; only then are crash handlers installed.
 //  - Soft problems (bad parameters, objects that cannot be found, files that cannot be written) are logged as they
-//    happen, a few times each, so a repeating problem cannot flood the file.
+//    happen, a few times each, so a repeating problem cannot flood the log.
 //  - Every action, condition and expression leaves a "breadcrumb" in a small ring buffer (cheap: a few numbers, no
 //    text). If the extension crashes, the crash report lists the last breadcrumbs: what was running, and with what.
 //  - C++ exceptions inside the extension are caught and logged instead of taking Fusion down.
-//  - On Windows, crashes (access violations and the like) are written to the log as well: the exception, where it
-//    happened (module + offset), the call stack and the breadcrumbs. Fusion's own handling then carries on as usual.
-//
-// The log goes next to the running application, or into the Temp folder if that is not writable (the action
-// "Set log file" and the expression LogPath$ show or change it).
+//  - On Windows, with a log file set, crashes (access violations and the like) are written to it as well: the
+//    exception, where it happened (module + offset), the call stack and the breadcrumbs. Fusion's own handling then
+//    carries on as usual.
 
 #include <string>
 #include <cstdio>
@@ -27,23 +27,23 @@ namespace FlowLog
 	enum Crumb : int
 	{
 		C_None = 0,
-		C_CreateGrid, C_CreateGridFit, C_ClearObstacles, C_AddFusion, C_AddFusionLayer, C_AddObjects, C_RemoveObjects,
-		C_SetBudget, C_AddAvoid, C_AddAvoidPos, C_RemoveAvoid, C_ClearAvoid, C_MakeAvoid, C_StopAvoid,
-		C_DebugGrid, C_DebugBoundary, C_RescanArea, C_RescanAll, C_SetPrecision, C_SetSizePercent, C_SetLogPath,
+		C_RebuildMap, C_RebuildMapFit, C_RemoveAllObstacles, C_AddBackdrops, C_AddBackdropsOld, C_AddObjects, C_RemoveObjects,
+		C_LimitCells, C_AddAvoid, C_AddAvoidPos, C_RemoveAvoid, C_RemoveAllAvoid, C_GiveSpace, C_RemoveAllSpace,
+		C_DebugMapImage, C_DebugOutlineImage, C_RefreshArea, C_RefreshAll, C_SetPrecision, C_SetSizePercent, C_SetLogPath,
 		C_RemoveBackdrops, C_RemoveSpace, C_DebugShowMap, C_DebugShowObject, C_Display, C_ClearDiagnostics,
-		C_CondBlocked, C_CondPathObjects, C_CondPathPositions, C_CondReached,
-		C_Direction, C_DirectionAt, C_PathDistance, C_PathDistanceAt, C_HasPath, C_HasPathAt, C_IsBlocked, C_GridInfo, C_Text, C_HasReached,
+		C_CondObstacle, C_CondPathObjects, C_CondPathPositions, C_CondReached,
+		C_Direction, C_DirectionAt, C_PathDistance, C_PathDistanceAt, C_HasPath, C_HasPathAt, C_IsObstacle, C_MapInfo, C_Text, C_HasReached,
 		C_Handle, C_RefreshAgents, C_Construct, C_Destruct,
 		C_Count
 	};
 	static const char* const CrumbNames[C_Count] = {
 		"-",
-		"Action CreateGrid", "Action CreateGridFitFrame", "Action ClearObstacles", "Action AddFusionObstacles", "Action AddFusionObstaclesAtLayer", "Action AddObjectsAsObstacles", "Action RemoveObjectsAsObstacles",
-		"Action SetCellsPerFrame", "Action AddObjectsToAvoid", "Action AddPositionToAvoid", "Action RemoveObjectsToAvoid", "Action ClearAreasToAvoid", "Action MakeObjectsAvoidEachOther", "Action StopObjectsAvoidingEachOther",
-		"Action DebugSaveGridImage", "Action DebugSaveBoundaryImage", "Action RescanFusionObstaclesInArea", "Action RescanAllFusionObstacles", "Action SetFusionObstaclePrecision", "Action SetPathfindingSizePercent", "Action SetLogFile",
+		"Action RebuildMap", "Action RebuildMapToFitFrame", "Action RemoveAllObstacles", "Action AddBackdropObstacles", "Action AddBackdropObstaclesOldAction", "Action AddObjectsAsObstacles", "Action RemoveObjectsAsObstacles",
+		"Action LimitCellsPerFrame", "Action AddObjectsToAvoid", "Action AddPositionToAvoid", "Action RemoveObjectsToAvoid", "Action RemoveAllAreasToAvoid", "Action GivePersonalSpace", "Action RemoveAllPersonalSpace",
+		"Action DebugSaveMapImage", "Action DebugSaveOutlineImage", "Action RefreshBackdropsInArea", "Action RefreshBackdrops", "Action SetBackdropPrecision", "Action SetPathfinderSizePercent", "Action SetLogFile",
 		"Action RemoveBackdropObstacles", "Action RemovePersonalSpace", "Action DebugShowMap", "Action DebugShowObject", "Display (debug drawing)", "Action ClearDiagnostics",
-		"Condition PositionIsBlocked", "Condition PathBetweenObjectsIsClear", "Condition PathBetweenPositionsIsClear", "Condition ObjectReachedDestination",
-		"Expression Direction", "Expression DirectionAt", "Expression PathDistance", "Expression PathDistanceAt", "Expression HasPath", "Expression HasPathAt", "Expression IsBlocked", "Expression grid information", "Expression text", "Expression HasReached",
+		"Condition PositionIsObstacle", "Condition PathBetweenObjectsIsClear", "Condition PathBetweenPositionsIsClear", "Condition ObjectReachedDestination",
+		"Expression Direction", "Expression DirectionAt", "Expression PathDistance", "Expression PathDistanceAt", "Expression HasPath", "Expression HasPathAt", "Expression IsObstacle", "Expression map information", "Expression text", "Expression HasReached",
 		"Handle (per-frame update)", "RefreshAgents", "Extension created", "Extension destroyed"
 	};
 
@@ -57,7 +57,7 @@ namespace FlowLog
 	}
 
 	// What the extension looked like when it was last updated (shown in crash reports).
-	struct Snapshot { int gridW = 0, gridH = 0; float cell = 0.f; int fields = 0, agents = 0, groups = 0, obstacleObjects = 0, areas = 0; };
+	struct Snapshot { int mapW = 0, mapH = 0; float cell = 0.f; int fields = 0, agents = 0, groups = 0, obstacleObjects = 0, areas = 0; };
 
 	class Logger
 	{
@@ -69,7 +69,7 @@ namespace FlowLog
 
 		// The log is kept in memory (see Text(), shown by the Diagnostics$ expression). A file is only written once a
 		// path has been set with the "Also write the log to a file" action.
-		void SetPath(const std::string& utf8) { path = utf8; lastDecidedAutomatically = false; PrepareWidePath(); }
+		void SetPath(const std::string& utf8) { path = utf8; PrepareWidePath(); }
 		const std::string& Path() const { return path; }
 		const std::string& LastError() const { return lastError; }
 
@@ -156,7 +156,6 @@ namespace FlowLog
 
 	private:
 		std::string path, lastError;
-		bool lastDecidedAutomatically = true;
 		Snapshot snap;
 		CrumbEntry ring[RingSize] = {};
 		unsigned next = 0;
@@ -334,7 +333,7 @@ namespace FlowLog
 			put("  call stack:\r\n");
 			for (USHORT i = 0; i < nf; ++i) { char w[300]; Where(frames[i], w, sizeof w); std::snprintf(line, sizeof line, "    #%u %s\r\n", (unsigned)i, w); put(line); }
 			const Snapshot& s = L().snap;
-			std::snprintf(line, sizeof line, "  state: grid %dx%d cells of %.0f px, %d cached fields, %d crowd agents, %d avoid groups, %d objects as obstacles, %d areas to avoid\r\n", s.gridW, s.gridH, s.cell, s.fields, s.agents, s.groups, s.obstacleObjects, s.areas);
+			std::snprintf(line, sizeof line, "  state: map %dx%d cells of %.0f px, %d remembered destinations, %d objects with personal space (%d types), %d objects as obstacles, %d areas to avoid\r\n", s.mapW, s.mapH, s.cell, s.fields, s.agents, s.groups, s.obstacleObjects, s.areas);
 			put(line);
 			put("  last actions (newest first):\r\n");
 			CrumbEntry recent[24]; const int n = L().Recent(recent, 24);

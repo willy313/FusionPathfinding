@@ -1,12 +1,12 @@
 #include "Common.hpp"
 
-bool Extension::PositionIsBlocked(int x, int y)
+bool Extension::PositionIsObstacle(int x, int y)
 {
-	FlowLog::Mark(FlowLog::C_CondBlocked, x, y);
+	FlowLog::Mark(FlowLog::C_CondObstacle, x, y);
 	FP_TRY
-	sys.grid.Refresh();
-	return sys.grid.IsRawBlocked(sys.grid.CellX((float)x), sys.grid.CellY((float)y));
-	FP_CATCH("PositionIsBlocked", false)
+	sys.map.Refresh();
+	return sys.map.IsObstacle(sys.map.CellX((float)x), sys.map.CellY((float)y));
+	FP_CATCH("PositionIsObstacle", false)
 }
 
 #ifdef _WIN32

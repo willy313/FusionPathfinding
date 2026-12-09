@@ -430,7 +430,7 @@
 				"Parameters": [
 					[
 						"Text",
-						"PNG file name, e.g. grid.png"
+						"PNG file name, e.g. map.png"
 					]
 				]
 			},

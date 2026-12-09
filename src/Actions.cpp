@@ -1,80 +1,105 @@
 #include "Common.hpp"
 #include <fstream>
 
-// Every action starts with a breadcrumb (what is running, for crash reports) and is wrapped in FP_TRY/FP_CATCH_VOID,
-// so a C++ exception is written to the log instead of taking Fusion down. See Logger.hpp.
+// Every action leaves a breadcrumb (what is running, for crash reports) and is wrapped in FP_TRY / FP_CATCH_VOID, so
+// a C++ exception is written to the log instead of taking Fusion down. See Logger.hpp.
+//
+// Actions that take an object run once for the whole action, not once per instance: Fusion would otherwise repeat
+// them for every picked instance. They walk the picked instances themselves (Selection::Implicit), or only record
+// the object type when that is all they need.
 
-///
-/// GRID
-///
-
-void Extension::CreateGrid(int width, int height, int cellSize, int originX, int originY)
+// Layers as the user counts them in Fusion (1 = first layer, -1 = all) -> Fusion's own number (0 = first, -1 = all).
+static int FusionLayer(int userLayer, const char* action)
 {
-	FlowLog::Mark(FlowLog::C_CreateGrid, width, height, (float)cellSize);
-	FP_TRY
-	if (width < 1 || height < 1 || cellSize < 2 || (double)width * height > 25.0e6)
-		FlowLog::Warn("CreateGrid", "CreateGrid: unusual size %d x %d cells of %d px (values below 1 cell / 2 px are raised; more than 25 million cells is far too large)", width, height, cellSize);
-	sys.ResizeGrid((std::max)(width, 1), (std::max)(height, 1), (float)(std::max)(cellSize, 2), (float)originX, (float)originY);
-	objectObstacles.clear();
-	FP_CATCH_VOID("CreateGrid")
+	if (userLayer == 0)
+		FlowLog::Warn("LayerZero", "%s: layer 0 does not exist (the first layer is 1), all layers are used", action);
+	return userLayer <= 0 ? -1 : userLayer - 1;
 }
 
-void Extension::CreateGridFitFrame(int cellSize)
+///
+/// MAP
+///
+
+// Makes a new, empty map (shared by the two Rebuild actions and the start of the frame). Sizes Fusion cannot use
+// are corrected, with a warning.
+void Extension::NewMap(int width, int height, int cellSize, int originX, int originY, const char* action)
 {
-	FlowLog::Mark(FlowLog::C_CreateGridFit, cellSize);
-	FP_TRY
 	if (cellSize < 2)
-		FlowLog::Warn("CreateGridFit", "CreateGridFitFrame: cell size %d px is too small, using 2 px", cellSize);
+		FlowLog::Warn("MapCellSize", "%s: a cell size of %d px is too small, 2 px is used", action, cellSize);
 	cellSize = (std::max)(cellSize, 2);
-#ifdef _WIN32
-	const int w = (rhPtr->rhLevelSx + cellSize - 1) / cellSize;
-	const int h = (rhPtr->rhLevelSy + cellSize - 1) / cellSize;
-	sys.ResizeGrid(w, h, (float)cellSize, 0.f, 0.f);
-#else
-	sys.ResizeGrid(64, 64, (float)cellSize, 0.f, 0.f);
-#endif
+	if (width < 1 || height < 1)
+		FlowLog::Warn("MapSize", "%s: a map of %d x %d cells is too small, it is made at least 1 x 1", action, width, height);
+	sys.ResizeMap(width, height, (float)cellSize, (float)originX, (float)originY);
+	if (sys.map.width != (std::max)(width, 1) || sys.map.height != (std::max)(height, 1))
+		FlowLog::Warn("MapTooLarge", "%s: a map of %d x %d cells is too large; it is cut to %d x %d (use bigger cells)",
+			action, width, height, sys.map.width, sys.map.height);
 	objectObstacles.clear();
-	FP_CATCH_VOID("CreateGridFit")
+	lastBackdropRead = BackdropRead();
 }
 
-void Extension::ClearObstacles()
+// The size of the frame in cells of this size.
+void Extension::FrameSizeInCells(int cellSize, int& width, int& height) const
 {
-	FlowLog::Mark(FlowLog::C_ClearObstacles);
+#ifdef _WIN32
+	width = (int)(((long long)rhPtr->rhLevelSx + cellSize - 1) / cellSize);
+	height = (int)(((long long)rhPtr->rhLevelSy + cellSize - 1) / cellSize);
+#else
+	(void)cellSize;
+	width = height = 64;
+#endif
+}
+
+void Extension::RebuildMap(int width, int height, int cellSize, int originX, int originY)
+{
+	FlowLog::Mark(FlowLog::C_RebuildMap, width, height, (float)cellSize);
 	FP_TRY
-	sys.grid.ClearAll();
+	NewMap(width, height, cellSize, originX, originY, "Rebuild map");
+	FP_CATCH_VOID("RebuildMap")
+}
+
+void Extension::RebuildMapToFitFrame(int cellSize)
+{
+	FlowLog::Mark(FlowLog::C_RebuildMapFit, cellSize);
+	FP_TRY
+	int w, h;
+	FrameSizeInCells((std::max)(cellSize, 2), w, h);
+	NewMap(w, h, cellSize, 0, 0, "Rebuild map to cover the whole frame");
+	FP_CATCH_VOID("RebuildMapToFitFrame")
+}
+
+void Extension::RemoveAllObstacles()
+{
+	FlowLog::Mark(FlowLog::C_RemoveAllObstacles);
+	FP_TRY
+	sys.map.ClearObstacles();
 	objectObstacles.clear();
-	sys.grid.Refresh();
-	FP_CATCH_VOID("ClearObstacles")
+	sys.map.Refresh();
+	FP_CATCH_VOID("RemoveAllObstacles")
 }
 
 ///
-/// OBSTACLES
+/// OBJECTS AS OBSTACLES
 ///
 
-// Shared by Add / Remove. Fusion repeats an action once per selected object; we do the loop ourselves instead.
-// Each object remembers which cells it covers (by Fixed value), so adding it again moves it and removing it is exact.
+// Shared by Add / Remove. Each object remembers which cells it covers (by Fixed value), so adding it again moves it
+// and removing it is exact. Objects destroyed while they are obstacles are removed automatically (see Handle).
 void Extension::ApplyObjectObstacles(bool add)
 {
 #ifdef _WIN32
 	Runtime.CancelRepeatingObjectAction();
-
-	// oil can be -1 if the object type has no instances
-	const short oil = Runtime.GetOIListIndexFromObjectParam(0);
+	const short oil = Runtime.GetOIListIndexFromObjectParam(0); // -1 if the object type has no instances
 	if (oil == -1)
+	{
 		FlowLog::Warn("ObjectObstaclesNone", "%s obstacles: the object has no instances at the moment, nothing to do", add ? "Add" : "Remove");
-
+		return;
+	}
 	for (auto pObj : DarkEdif::ObjectIterator(rhPtr, oil, DarkEdif::Selection::Implicit))
 	{
-		HeaderObject* const ho = pObj->get_rHo();
+		HeaderObject* const ho = pObj ? pObj->get_rHo() : nullptr;
+		if (!ho)
+			continue;
 		const int fixedValue = ho->GetFixedValue();
-
-		// Forget wherever this object was before
-		auto it = objectObstacles.find(fixedValue);
-		if (it != objectObstacles.end())
-		{
-			sys.grid.AddCells(it->second, -1);
-			objectObstacles.erase(it);
-		}
+		ForgetObjectObstacle(fixedValue); // wherever it was before
 		if (!add)
 			continue;
 
@@ -84,19 +109,28 @@ void Extension::ApplyObjectObstacles(bool add)
 			FlowLog::Warn("ObjectRectEmpty", "Add obstacles: object %d has an empty size, it is skipped", fixedValue);
 			continue;
 		}
-		const FlowPath::CellRect cells = sys.grid.RectToCells(left, top, right, bottom);
+		const FlowPath::CellRect cells = sys.map.RectToCells(left, top, right, bottom);
 		if (!cells.Valid())
 		{
-			FlowLog::Warn("ObjectOutsideGrid", "Add obstacles: object %d at (%.0f, %.0f) is outside the grid, it is skipped", fixedValue, left, top);
+			FlowLog::Warn("ObjectOutsideMap", "Add obstacles: object %d at (%.0f, %.0f) is outside the map, it is skipped", fixedValue, left, top);
 			continue;
 		}
-		sys.grid.AddCells(cells, +1);
+		sys.map.AddObjectCells(cells, +1);
 		objectObstacles[fixedValue] = cells;
 	}
-	sys.grid.Refresh();
+	sys.map.Refresh();
 #else
 	(void)add;
 #endif
+}
+
+void Extension::ForgetObjectObstacle(int fixedValue)
+{
+	const auto it = objectObstacles.find(fixedValue);
+	if (it == objectObstacles.end())
+		return;
+	sys.map.AddObjectCells(it->second, -1);
+	objectObstacles.erase(it);
 }
 
 void Extension::AddObjectsAsObstacles(RunObject*)
@@ -115,107 +149,99 @@ void Extension::RemoveObjectsAsObstacles(RunObject*)
 	FP_CATCH_VOID("RemoveObjectsAsObstacles")
 }
 
-// Copies Fusion's built-in obstacle collision mask (obstacle-type backdrops, quick backdrops, etc.) into the grid for
-// the given cells. With clearFirst the imported obstacles in those cells are forgotten first, so walls that have
-// been erased disappear and new ones appear (a rescan); without it obstacles are only ever added.
-void Extension::ImportCells(int layer, const FlowPath::CellRect& r, bool clearFirst)
+///
+/// BACKDROPS AS OBSTACLES
+///
+
+// Reads Fusion's own obstacles (obstacle backdrops, quick backdrops and the like) in these cells. With clearFirst the
+// backdrop obstacles already there are forgotten first, so erased walls disappear and new ones appear (a refresh);
+// without it obstacles are only ever added. Objects added as obstacles are not affected either way.
+void Extension::ReadBackdrops(int fusionLayer, const FlowPath::CellRect& area, bool clearFirst)
 {
 #ifdef _WIN32
+	const FlowPath::CellRect r = sys.map.Clip(area);
 	if (!r.Valid())
 		return;
-	constexpr int CM_TEST_OBSTACLE_PLAN = 0; // Fusion collision plane for "obstacle" (platform is 1)
+	constexpr int CM_TEST_OBSTACLE_PLAN = 0; // Fusion's collision plane for "obstacle" (platform is 1)
 	HeaderObject* const ho = rdPtr->get_rHo();
-	FlowPath::Grid& g = sys.grid;
-	const int cell = (std::max)(1, (int)g.cellSize);
-	// Precision 0 (cautious): a cell is blocked if any part of it touches an obstacle. That never misses a wall but
-	// narrows corridors by up to a cell on each side. Precision 1 (balanced): only the central half of the cell is
-	// tested, so corridors keep closer to their real width.
-	const int inset = importPrecision >= 1 ? cell / 4 : 0;
+	FlowPath::Map& m = sys.map;
+	const int cell = (std::max)(1, (int)m.cellSize);
+	// Precision 0 (safe): a cell is an obstacle if any part of it touches one. That never misses a wall, but narrows
+	// gaps by up to a cell on each side. Precision 1 (close): only the middle half of the cell is tested, so gaps keep
+	// closer to their real width.
+	const int inset = backdropPrecision >= 1 ? cell / 4 : 0;
 	const int size = (std::max)(1, cell - 2 * inset);
 
 	if (clearFirst)
-		g.ClearImported(r);
+		m.ClearBackdrops(r);
 	int found = 0;
 	for (int cy = r.cy0; cy <= r.cy1; ++cy)
 		for (int cx = r.cx0; cx <= r.cx1; ++cx)
 		{
-			const int px = (int)(g.originX + cx * g.cellSize) + inset;
-			const int py = (int)(g.originY + cy * g.cellSize) + inset;
-			// Observed in Fusion: the test returns NONZERO when the rectangle is free and 0 when it overlaps
-			// an obstacle (the opposite of what the name suggests), so a zero result means blocked.
-			if (callColMaskTestRect(ho, px, py, size, size, layer, CM_TEST_OBSTACLE_PLAN) == 0)
+			const int px = (int)(m.originX + cx * m.cellSize) + inset;
+			const int py = (int)(m.originY + cy * m.cellSize) + inset;
+			// Seen in Fusion: the test gives NONZERO when the rectangle is free and 0 when it touches an obstacle
+			// (the opposite of what its name suggests), so 0 means an obstacle.
+			if (callColMaskTestRect(ho, px, py, size, size, fusionLayer, CM_TEST_OBSTACLE_PLAN) == 0)
 			{
-				g.MarkImported(cx, cy);
+				m.MarkBackdrop(cx, cy);
 				++found;
 			}
 		}
-	g.Refresh();
-	FlowLog::Info("backdrops read: %d of %d cells hold a backdrop obstacle (layer %d internally, -1 = all; cells %d..%d x %d..%d)",
-		found, (r.cx1 - r.cx0 + 1) * (r.cy1 - r.cy0 + 1), layer, r.cx0, r.cx1, r.cy0, r.cy1);
+	m.Refresh();
+	// Shown by Diagnostics$. Not logged every time: a refresh in an event that runs every frame would fill the log.
+	lastBackdropRead.cells = (int)r.Count();
+	lastBackdropRead.obstacles = found;
+	lastBackdropRead.layer = fusionLayer;
+	++lastBackdropRead.count;
 #else
-	(void)layer; (void)r; (void)clearFirst;
+	(void)fusionLayer; (void)area; (void)clearFirst;
 #endif
 }
 
-// Layers as the user counts them in Fusion (1 = first layer, -1 = all) -> Fusion's internal number (0 = first, -1 = all).
-static int FusionLayer(int userLayer, const char* where)
+void Extension::AddBackdropObstacles(int layer)
 {
-	if (userLayer == 0)
-		FlowLog::Warn("LayerZero", "%s: layer 0 does not exist (the first layer is 1), all layers are used", where);
-	return userLayer <= 0 ? -1 : userLayer - 1;
-}
-
-void Extension::ImportFusionObstacles(int layer)
-{
-	FlowPath::CellRect all;
-	all.cx0 = 0; all.cy0 = 0; all.cx1 = sys.grid.width - 1; all.cy1 = sys.grid.height - 1;
-	ImportCells(layer, all, false);
-}
-
-void Extension::AddFusionObstacles(int layer)
-{
-	FlowLog::Mark(FlowLog::C_AddFusion, layer);
+	FlowLog::Mark(FlowLog::C_AddBackdrops, layer);
 	FP_TRY
-	ImportFusionObstacles(FusionLayer(layer, "Add backdrops as obstacles"));
-	FP_CATCH_VOID("AddFusionObstacles")
+	ReadBackdrops(FusionLayer(layer, "Add backdrops as obstacles"), sys.map.AllCells(), false);
+	FP_CATCH_VOID("AddBackdropObstacles")
 }
 
-void Extension::AddFusionObstaclesAtLayer(int layer)
+// The first version of the action above, kept (out of the menus) so events made with it keep working.
+void Extension::AddBackdropObstaclesOldAction(int layer)
 {
-	FlowLog::Mark(FlowLog::C_AddFusionLayer, layer);
+	FlowLog::Mark(FlowLog::C_AddBackdropsOld, layer);
 	FP_TRY
-	ImportFusionObstacles(FusionLayer(layer, "Add Fusion obstacles on layer"));
-	FP_CATCH_VOID("AddFusionObstaclesAtLayer")
+	ReadBackdrops(FusionLayer(layer, "Add Fusion obstacles on layer"), sys.map.AllCells(), false);
+	FP_CATCH_VOID("AddBackdropObstaclesOldAction")
 }
 
-// For when walls have been erased or added while the game runs: only this area is looked at again.
-void Extension::RescanFusionObstaclesInArea(int x, int y, int width, int height, int layer)
+// For walls erased or added while the game runs: only this area is read again.
+void Extension::RefreshBackdropsInArea(int x, int y, int width, int height, int layer)
 {
-	FlowLog::Mark(FlowLog::C_RescanArea, x, y, (float)width, (float)height);
+	FlowLog::Mark(FlowLog::C_RefreshArea, x, y, (float)width, (float)height);
 	FP_TRY
 	if (width <= 0 || height <= 0)
 	{
-		FlowLog::Warn("RescanEmpty", "Rescan Fusion obstacles in area: the area is %d x %d px, nothing to rescan", width, height);
+		FlowLog::Warn("RefreshEmpty", "Refresh backdrops in an area: the area is %d x %d px, nothing to refresh", width, height);
 		return;
 	}
-	const FlowPath::CellRect cells = sys.grid.RectToCells((float)x, (float)y, (float)x + (float)width, (float)y + (float)height);
+	const FlowPath::CellRect cells = sys.map.RectToCells((float)x, (float)y, (float)x + (float)width, (float)y + (float)height);
 	if (!cells.Valid())
 	{
-		FlowLog::Warn("RescanOutside", "Rescan Fusion obstacles in area: (%d, %d) %d x %d px is outside the grid", x, y, width, height);
+		FlowLog::Warn("RefreshOutside", "Refresh backdrops in an area: (%d, %d) %d x %d px is outside the map", x, y, width, height);
 		return;
 	}
-	ImportCells(FusionLayer(layer, "Refresh backdrops in an area"), cells, true);
-	FP_CATCH_VOID("RescanFusionObstaclesInArea")
+	ReadBackdrops(FusionLayer(layer, "Refresh backdrops in an area"), cells, true);
+	FP_CATCH_VOID("RefreshBackdropsInArea")
 }
 
-void Extension::RescanAllFusionObstacles(int layer)
+void Extension::RefreshBackdrops(int layer)
 {
-	FlowLog::Mark(FlowLog::C_RescanAll, layer);
+	FlowLog::Mark(FlowLog::C_RefreshAll, layer);
 	FP_TRY
-	FlowPath::CellRect all;
-	all.cx0 = 0; all.cy0 = 0; all.cx1 = sys.grid.width - 1; all.cy1 = sys.grid.height - 1;
-	ImportCells(FusionLayer(layer, "Refresh all backdrops"), all, true);
-	FP_CATCH_VOID("RescanAllFusionObstacles")
+	ReadBackdrops(FusionLayer(layer, "Refresh all backdrops"), sys.map.AllCells(), true);
+	FP_CATCH_VOID("RefreshBackdrops")
 }
 
 // Forgets every backdrop obstacle; objects added as obstacles stay.
@@ -223,44 +249,46 @@ void Extension::RemoveBackdropObstacles()
 {
 	FlowLog::Mark(FlowLog::C_RemoveBackdrops);
 	FP_TRY
-	FlowPath::CellRect all;
-	all.cx0 = 0; all.cy0 = 0; all.cx1 = sys.grid.width - 1; all.cy1 = sys.grid.height - 1;
-	sys.grid.ClearImported(all);
-	sys.grid.Refresh();
+	sys.map.ClearBackdrops(sys.map.AllCells());
+	sys.map.Refresh();
 	FP_CATCH_VOID("RemoveBackdropObstacles")
 }
 
-void Extension::SetFusionObstaclePrecision(int precision)
+void Extension::SetBackdropPrecision(int precision)
 {
 	FlowLog::Mark(FlowLog::C_SetPrecision, precision);
 	FP_TRY
-	importPrecision = precision >= 1 ? 1 : 0;
-	FP_CATCH_VOID("SetFusionObstaclePrecision")
+	backdropPrecision = precision >= 1 ? 1 : 0;
+	FP_CATCH_VOID("SetBackdropPrecision")
 }
 
 ///
 /// AREAS TO AVOID (soft obstacles)
 ///
-/// Unlike obstacles these never block: units prefer to go round them, and cross them when there is no reasonable
-/// way round. They are part of the shared fields, so they suit things that do not move much (hazards, a boss, a
-/// crowded spot). For objects keeping their distance from each other use MakeObjectsAvoidEachOther instead.
+/// Unlike obstacles these never block: paths go round them, and cross them when there is no reasonable way round.
+/// They are part of the shared path fields, so they suit things that do not move much (hazards, a boss, a crowded
+/// spot). For objects keeping their distance from each other there is personal space (below).
 
-// Shared by Add / Remove. Setting an object again moves its area (areas are remembered by Fixed value).
-void Extension::ApplyObjectZones(bool add, int padding)
+// Shared by Add / Remove. Adding an object again moves its area (areas are remembered by Fixed value).
+void Extension::ApplyObjectAreas(bool add, int padding)
 {
 #ifdef _WIN32
 	Runtime.CancelRepeatingObjectAction();
 	const short oil = Runtime.GetOIListIndexFromObjectParam(0);
 	if (oil == -1)
-		FlowLog::Warn("ObjectZonesNone", "%s areas to avoid: the object has no instances at the moment, nothing to do", add ? "Add" : "Remove");
-
+	{
+		FlowLog::Warn("ObjectAreasNone", "%s areas to avoid: the object has no instances at the moment, nothing to do", add ? "Add" : "Remove");
+		return;
+	}
 	for (auto pObj : DarkEdif::ObjectIterator(rhPtr, oil, DarkEdif::Selection::Implicit))
 	{
-		HeaderObject* const ho = pObj->get_rHo();
+		HeaderObject* const ho = pObj ? pObj->get_rHo() : nullptr;
+		if (!ho)
+			continue;
 		const int fixedValue = ho->GetFixedValue();
 		if (!add)
 		{
-			sys.grid.RemoveZone(fixedValue);
+			sys.map.RemoveArea(fixedValue);
 			continue;
 		}
 		float left, top, right, bottom;
@@ -269,10 +297,10 @@ void Extension::ApplyObjectZones(bool add, int padding)
 			FlowLog::Warn("ObjectRectEmpty", "Add areas to avoid: object %d has an empty size, it is skipped", fixedValue);
 			continue;
 		}
-		FlowPath::SoftZone zone;
-		zone.x0 = left; zone.y0 = top; zone.x1 = right; zone.y1 = bottom;
-		zone.padding = (float)(std::max)(padding, 0);
-		sys.grid.SetZone(fixedValue, zone);
+		FlowPath::AvoidArea area;
+		area.x0 = left; area.y0 = top; area.x1 = right; area.y1 = bottom;
+		area.padding = (float)(std::max)(padding, 0);
+		sys.map.SetArea(fixedValue, area);
 	}
 #else
 	(void)add; (void)padding;
@@ -283,7 +311,7 @@ void Extension::AddObjectsToAvoid(RunObject*, int padding)
 {
 	FlowLog::Mark(FlowLog::C_AddAvoid, padding);
 	FP_TRY
-	ApplyObjectZones(true, padding);
+	ApplyObjectAreas(true, padding);
 	FP_CATCH_VOID("AddObjectsToAvoid")
 }
 
@@ -291,62 +319,61 @@ void Extension::RemoveObjectsToAvoid(RunObject*)
 {
 	FlowLog::Mark(FlowLog::C_RemoveAvoid);
 	FP_TRY
-	ApplyObjectZones(false, 0);
+	ApplyObjectAreas(false, 0);
 	FP_CATCH_VOID("RemoveObjectsToAvoid")
 }
 
-void Extension::AddPositionToAvoid(int x, int y, int padding)
+void Extension::AddPositionToAvoid(int x, int y, int radius)
 {
-	FlowLog::Mark(FlowLog::C_AddAvoidPos, x, y, (float)padding);
+	FlowLog::Mark(FlowLog::C_AddAvoidPos, x, y, (float)radius);
 	FP_TRY
-	sys.grid.AddPointZone((float)x, (float)y, (float)(std::max)(padding, 0));
+	sys.map.AddPointArea((float)x, (float)y, (float)(std::max)(radius, 0));
 	FP_CATCH_VOID("AddPositionToAvoid")
 }
 
-void Extension::ClearAreasToAvoid()
+void Extension::RemoveAllAreasToAvoid()
 {
-	FlowLog::Mark(FlowLog::C_ClearAvoid);
+	FlowLog::Mark(FlowLog::C_RemoveAllAvoid);
 	FP_TRY
-	sys.grid.ClearZones();
-	FP_CATCH_VOID("ClearAreasToAvoid")
+	sys.map.ClearAreas();
+	FP_CATCH_VOID("RemoveAllAreasToAvoid")
 }
 
 ///
-/// CROWD AVOIDANCE
+/// PERSONAL SPACE
 ///
-/// Objects of the chosen type keep their distance from each other. Each has a personal space: a circle of the given
+/// Objects of a chosen type keep their distance from each other. Each has a personal space: a circle of the given
 /// radius around its hotspot (0 = the largest circle that fits inside the object), so bodies may overlap a little.
-/// The push is added when asking Direction() for one of them, and the object asking is left out.
+/// The push away from neighbours is added when Direction() is asked for one of them, and the object asking is left
+/// out. Handle() collects the instances every frame.
+///
+/// These actions only record the object type, so being called once per instance is harmless. On purpose they do
+/// not call CancelRepeatingObjectAction(): they usually run in "Start of Frame" while Fusion is still setting up, and
+/// cancelling is a fatal error when the runtime is not in the expected state.
 
-void Extension::MakeObjectsAvoidEachOther(RunObject*, int radius)
+void Extension::GivePersonalSpace(RunObject*, int radius)
 {
-	FlowLog::Mark(FlowLog::C_MakeAvoid, radius);
+	FlowLog::Mark(FlowLog::C_GiveSpace, radius);
 	FP_TRY
 #ifdef _WIN32
-	// Deliberately minimal, as this usually runs in Start of Frame while Fusion is still setting up:
-	//  - no CancelRepeatingObjectAction(): the action only records the object type, so being called once per
-	//    instance is harmless (and cancelling is a fatal error if the runtime is not in the expected state);
-	//  - no walking over the instances here: Handle() collects them on the next tick.
 	const short oil = Runtime.GetOIListIndexFromObjectParam(0);
 	if (oil == -1)
 	{
-		FlowLog::Warn("MakeAvoidNone", "MakeObjectsAvoidEachOther: no object list for the chosen object (no instances yet?), ignored");
+		FlowLog::Warn("GiveSpaceNone", "Give personal space: no object list for the chosen object (no instances yet?), ignored");
 		return;
 	}
 	const float radiusPx = (float)(std::max)(radius, 0);
-
-	bool found = false;
-	for (AvoidGroup& g : avoidGroups)
-		if (g.oil == oil) { g.radius = radiusPx; found = true; }
-	if (!found)
+	const auto it = std::find_if(avoidGroups.begin(), avoidGroups.end(), [oil](const AvoidGroup& g) { return g.oil == oil; });
+	if (it != avoidGroups.end())
+		it->radius = radiusPx;
+	else
 		avoidGroups.push_back({ oil, radiusPx });
 #else
 	(void)radius;
 #endif
-	FP_CATCH_VOID("MakeObjectsAvoidEachOther")
+	FP_CATCH_VOID("GivePersonalSpace")
 }
 
-// The object type stops keeping its distance (like Make..., it only records the type, so repeats are harmless).
 void Extension::RemovePersonalSpace(RunObject*)
 {
 	FlowLog::Mark(FlowLog::C_RemoveSpace);
@@ -354,51 +381,50 @@ void Extension::RemovePersonalSpace(RunObject*)
 #ifdef _WIN32
 	const short oil = Runtime.GetOIListIndexFromObjectParam(0);
 	avoidGroups.erase(std::remove_if(avoidGroups.begin(), avoidGroups.end(), [oil](const AvoidGroup& g) { return g.oil == oil; }), avoidGroups.end());
-	if (avoidGroups.empty())
-	{
-		sys.crowd.Clear();
-		sys.crowd.Rebuild();
-	}
-	else
-		RefreshAgents();
+	RefreshAgents();
 #endif
 	FP_CATCH_VOID("RemovePersonalSpace")
 }
 
-void Extension::StopObjectsAvoidingEachOther()
+void Extension::RemoveAllPersonalSpace()
 {
-	FlowLog::Mark(FlowLog::C_StopAvoid);
+	FlowLog::Mark(FlowLog::C_RemoveAllSpace);
 	FP_TRY
 	avoidGroups.clear();
-	sys.crowd.Clear();
-	sys.crowd.Rebuild();
-	FP_CATCH_VOID("StopObjectsAvoidingEachOther")
+	RefreshAgents();
+	FP_CATCH_VOID("RemoveAllPersonalSpace")
 }
 
 ///
-/// PERFORMANCE, SIZE AND LOGGING
+/// PERFORMANCE AND SIZE
 ///
 
-void Extension::SetCellsPerFrame(int cells)
+void Extension::LimitCellsPerFrame(int cells)
 {
-	FlowLog::Mark(FlowLog::C_SetBudget, cells);
+	FlowLog::Mark(FlowLog::C_LimitCells, cells);
 	FP_TRY
 	sys.cellsPerFrame = (std::size_t)(std::max)(cells, 0);
-	FP_CATCH_VOID("SetCellsPerFrame")
+	FP_CATCH_VOID("LimitCellsPerFrame")
 }
 
-// Scales the pathfinding size of objects (their own size = 100). Lower it if corridors close to your objects
-// although they visibly fit; raise it to keep them further from walls.
-void Extension::SetPathfindingSizePercent(int percent)
+// Scales the pathfinding size of objects (their own size = 100). Lower it if gaps your objects visibly fit through
+// count as closed; raise it to keep them further from walls.
+void Extension::SetPathfinderSizePercent(int percent)
 {
 	FlowLog::Mark(FlowLog::C_SetSizePercent, percent);
 	FP_TRY
 	if (percent < 10 || percent > 400)
-		FlowLog::Warn("SizePercent", "SetPathfindingSizePercent: %d%% is outside 10..400%%, it is limited to that range", percent);
+		FlowLog::Warn("SizePercent", "Set size of all pathfinder objects: %d%% is outside 10..400%%, it is limited to that range", percent);
 	sizePercent = (std::min)((std::max)(percent, 10), 400);
-	FP_CATCH_VOID("SetPathfindingSizePercent")
+	FP_CATCH_VOID("SetPathfinderSizePercent")
 }
 
+///
+/// DEBUG: LOG AND DIAGNOSTICS
+///
+
+// Also writes the log to a file (until now it was only kept in memory, for Diagnostics$). Crash reports are then
+// written to the same file.
 void Extension::SetLogFile(const TCHAR* path)
 {
 	FlowLog::Mark(FlowLog::C_SetLogPath);
@@ -411,14 +437,25 @@ void Extension::SetLogFile(const TCHAR* path)
 	}
 	FlowLog::Logger::Get().SetPath(utf8);
 	FlowLog::Logger::Get().BeginSession("log file changed");
+	WatchForCrashes();
 	FP_CATCH_VOID("SetLogFile")
 }
 
+// Empties the log kept in memory (and the last error), so Diagnostics$ starts afresh.
+void Extension::ClearDiagnostics()
+{
+	FlowLog::Mark(FlowLog::C_ClearDiagnostics);
+	FP_TRY
+	FlowLog::Logger::Get().ClearText();
+	FP_CATCH_VOID("ClearDiagnostics")
+}
+
 ///
-/// DEBUG IMAGES
+/// DEBUG: IMAGES SAVED TO FILES
 ///
 /// Pictures of how the extension sees the frame, written as transparent PNG files that line up with the frame when
-/// the grid starts at 0,0. Show one over the game with an Active Picture object (Load picture from file).
+/// the map starts at 0,0. Show one over the game with an Active Picture object (Load picture from file). A file is
+/// only written when one of these actions runs.
 
 #ifdef _WIN32
 static bool WriteBinaryFile(const TCHAR* path, const std::vector<std::uint8_t>& bytes)
@@ -433,32 +470,32 @@ static bool WriteBinaryFile(const TCHAR* path, const std::vector<std::uint8_t>& 
 }
 #endif
 
-// Grid as interpreted: obstacles (red), areas to avoid (blue) and the cell grid.
-void Extension::DebugSaveGridImage(const TCHAR* path)
+// The map: obstacles (red), areas to avoid (blue) and the cell lines.
+void Extension::DebugSaveMapImage(const TCHAR* path)
 {
-	FlowLog::Mark(FlowLog::C_DebugGrid);
+	FlowLog::Mark(FlowLog::C_DebugMapImage);
 	FP_TRY
 #ifdef _WIN32
-	sys.grid.Refresh();
-	const FlowPath::DebugImage img = FlowPath::RenderDebugImage(sys.grid, 0.f, true, {}, {});
+	sys.map.Refresh();
+	const FlowPath::DebugImage img = FlowPath::RenderDebugImage(sys.map, 0.f, true, {}, {});
 	if (!WriteBinaryFile(path, FlowPath::EncodePng(img.width, img.height, img.rgba)))
-		FlowLog::Warn("DebugImageWrite", "Debug grid image: could not write the file \"%s\"", path ? DarkEdif::TStringToUTF8(path).c_str() : "");
+		FlowLog::Warn("DebugImageWrite", "Save an image of the map: could not write the file \"%s\"", path ? DarkEdif::TStringToUTF8(path).c_str() : "");
 #else
 	(void)path;
 #endif
-	FP_CATCH_VOID("DebugSaveGridImage")
+	FP_CATCH_VOID("DebugSaveMapImage")
 }
 
-// What objects of this size see: cells they cannot enter (orange), the zone where paths cost extra near walls
-// (yellow), plus a circle for each selected object's pathfinding size (cyan), its personal space if it keeps
-// its distance from others (green), its bounding rectangle (dark red) and its hotspot (magenta cross).
-void Extension::DebugSaveBoundaryImage(RunObject*, const TCHAR* path)
+// What objects of this size see: cells they cannot enter (orange), the zone near walls where paths cost extra
+// (yellow), plus a circle for each picked object's pathfinding size (cyan), its personal space (green), its
+// rectangle (dark red) and its hotspot (magenta cross).
+void Extension::DebugSaveOutlineImage(RunObject*, const TCHAR* path)
 {
-	FlowLog::Mark(FlowLog::C_DebugBoundary);
+	FlowLog::Mark(FlowLog::C_DebugOutlineImage);
 	FP_TRY
 #ifdef _WIN32
 	Runtime.CancelRepeatingObjectAction();
-	sys.grid.Refresh();
+	sys.map.Refresh();
 	if (!avoidGroups.empty())
 		RefreshAgents();
 
@@ -468,7 +505,9 @@ void Extension::DebugSaveBoundaryImage(RunObject*, const TCHAR* path)
 	std::vector<FlowPath::DebugCircle> circles;
 	for (auto pObj : DarkEdif::ObjectIterator(rhPtr, oil, DarkEdif::Selection::Implicit))
 	{
-		HeaderObject* const ho = pObj->get_rHo();
+		HeaderObject* const ho = pObj ? pObj->get_rHo() : nullptr;
+		if (!ho)
+			continue;
 		const float r = PathRadius(ho, sizePercent);
 		radius = (std::max)(radius, r);
 		circles.push_back({ (float)ho->get_X(), (float)ho->get_Y(), r, FlowPath::Rgba{ 0, 200, 255, 255 } });
@@ -478,17 +517,17 @@ void Extension::DebugSaveBoundaryImage(RunObject*, const TCHAR* path)
 		if (ObjectRect(rhPtr, ho, left, top, right, bottom))
 			rects.push_back({ left, top, right, bottom, FlowPath::Rgba{ 160, 0, 0, 255 } });
 	}
-	const FlowPath::DebugImage img = FlowPath::RenderDebugImage(sys.grid, radius, false, rects, circles);
+	const FlowPath::DebugImage img = FlowPath::RenderDebugImage(sys.map, radius, false, rects, circles);
 	if (!WriteBinaryFile(path, FlowPath::EncodePng(img.width, img.height, img.rgba)))
-		FlowLog::Warn("DebugImageWrite", "Debug boundary image: could not write the file \"%s\"", path ? DarkEdif::TStringToUTF8(path).c_str() : "");
+		FlowLog::Warn("DebugImageWrite", "Save an image of the outline: could not write the file \"%s\"", path ? DarkEdif::TStringToUTF8(path).c_str() : "");
 #else
 	(void)path;
 #endif
-	FP_CATCH_VOID("DebugSaveBoundaryImage")
+	FP_CATCH_VOID("DebugSaveOutlineImage")
 }
 
 ///
-/// ON-SCREEN DEBUG DRAWING (the drawing itself is at the end of Extension.cpp)
+/// DEBUG: DRAWING ON SCREEN (the drawing itself is at the end of Extension.cpp)
 ///
 
 void Extension::DebugShowMap(int on)
@@ -499,7 +538,7 @@ void Extension::DebugShowMap(int on)
 	FP_CATCH_VOID("DebugShowMap")
 }
 
-// Shows or hides the pathfinding size of an object type: records the type only, so repeats per instance are harmless.
+// Shows or hides the outline of an object type: records the type only, so repeats per instance are harmless.
 void Extension::DebugShowObject(RunObject*, int on)
 {
 	FlowLog::Mark(FlowLog::C_DebugShowObject, on);
@@ -508,7 +547,7 @@ void Extension::DebugShowObject(RunObject*, int on)
 	const short oil = Runtime.GetOIListIndexFromObjectParam(0);
 	if (oil == -1)
 	{
-		FlowLog::Warn("DebugShowNone", "Show object outline on screen: no object list for the chosen object, ignored");
+		FlowLog::Warn("DebugShowNone", "Show the outline on screen: no object list for the chosen object, ignored");
 		return;
 	}
 	const auto it = std::find(debugObjects.begin(), debugObjects.end(), oil);
@@ -520,13 +559,4 @@ void Extension::DebugShowObject(RunObject*, int on)
 	(void)on;
 #endif
 	FP_CATCH_VOID("DebugShowObject")
-}
-
-// Empties the log kept in memory (and the last error), so Diagnostics$ starts afresh.
-void Extension::ClearDiagnostics()
-{
-	FlowLog::Mark(FlowLog::C_ClearDiagnostics);
-	FP_TRY
-	FlowLog::Logger::Get().ClearText();
-	FP_CATCH_VOID("ClearDiagnostics")
 }

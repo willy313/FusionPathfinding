@@ -18,31 +18,32 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 	objCExtPtr(objCExtPtr), Runtime(this, objCExtPtr), FusionDebugger(this)
 #endif
 {
-	// Crash and error logging first, so even a problem in the rest of the set-up is recorded
-	FlowLog::Logger::Get().InstallCrashHandlers();
+	// The log is kept in memory (Diagnostics$). Crash handlers are only installed once a log file is set, and only
+	// then is anything written to disk.
 	FlowLog::Logger::Get().BeginSession("Directional pathfinder started");
 	FlowLog::Mark(FlowLog::C_Construct);
+	WatchForCrashes(); // if a log file was set in an earlier frame
 
-	LinkAction(0, CreateGrid);
-	LinkAction(1, CreateGridFitFrame);
-	LinkAction(2, ClearObstacles);
-	LinkAction(3, AddFusionObstacles);
-	LinkAction(4, AddFusionObstaclesAtLayer);
+	LinkAction(0, RebuildMap);
+	LinkAction(1, RebuildMapToFitFrame);
+	LinkAction(2, RemoveAllObstacles);
+	LinkAction(3, AddBackdropObstacles);
+	LinkAction(4, AddBackdropObstaclesOldAction);
 	LinkAction(5, AddObjectsAsObstacles);
 	LinkAction(6, RemoveObjectsAsObstacles);
-	LinkAction(7, SetCellsPerFrame);
+	LinkAction(7, LimitCellsPerFrame);
 	LinkAction(8, AddObjectsToAvoid);
 	LinkAction(9, AddPositionToAvoid);
 	LinkAction(10, RemoveObjectsToAvoid);
-	LinkAction(11, ClearAreasToAvoid);
-	LinkAction(12, MakeObjectsAvoidEachOther);
-	LinkAction(13, StopObjectsAvoidingEachOther);
-	LinkAction(14, DebugSaveGridImage);
-	LinkAction(15, DebugSaveBoundaryImage);
-	LinkAction(16, RescanFusionObstaclesInArea);
-	LinkAction(17, RescanAllFusionObstacles);
-	LinkAction(18, SetFusionObstaclePrecision);
-	LinkAction(19, SetPathfindingSizePercent);
+	LinkAction(11, RemoveAllAreasToAvoid);
+	LinkAction(12, GivePersonalSpace);
+	LinkAction(13, RemoveAllPersonalSpace);
+	LinkAction(14, DebugSaveMapImage);
+	LinkAction(15, DebugSaveOutlineImage);
+	LinkAction(16, RefreshBackdropsInArea);
+	LinkAction(17, RefreshBackdrops);
+	LinkAction(18, SetBackdropPrecision);
+	LinkAction(19, SetPathfinderSizePercent);
 	LinkAction(20, SetLogFile);
 	LinkAction(21, RemoveBackdropObstacles);
 	LinkAction(22, RemovePersonalSpace);
@@ -50,7 +51,7 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 	LinkAction(24, DebugShowObject);
 	LinkAction(25, ClearDiagnostics);
 
-	LinkCondition(0, PositionIsBlocked);
+	LinkCondition(0, PositionIsObstacle);
 	LinkCondition(1, PathBetweenObjectsIsClear);
 	LinkCondition(2, PathBetweenPositionsIsClear);
 	LinkCondition(3, ObjectReachedDestination);
@@ -63,12 +64,12 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 	LinkExpression(3, PathDistanceAt);
 	LinkExpression(4, HasPath);
 	LinkExpression(5, HasPathAt);
-	LinkExpression(6, IsBlocked);
-	LinkExpression(7, GridWidth);
-	LinkExpression(8, GridHeight);
+	LinkExpression(6, IsObstacle);
+	LinkExpression(7, MapWidth);
+	LinkExpression(8, MapHeight);
 	LinkExpression(9, CellSize);
-	LinkExpression(10, BlockedCells);
-	LinkExpression(11, CachedTargets);
+	LinkExpression(10, ObstacleCells);
+	LinkExpression(11, RememberedDestinations);
 	LinkExpression(12, LastError);
 	LinkExpression(13, LogPath);
 	LinkExpression(14, HasReached);
@@ -76,22 +77,17 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 
 	// Properties set in the Fusion editor
 	const int cell = (std::max)(2, (int)edPtr->Props.GetPropertyNum("Pathfinding resolution: cell size (pixels)"sv));
-	int gw = (int)edPtr->Props.GetPropertyNum("Map width (cells, 0 = whole frame)"sv);
-	int gh = (int)edPtr->Props.GetPropertyNum("Map height (cells, 0 = whole frame)"sv);
+	int width = (int)edPtr->Props.GetPropertyNum("Map width (cells, 0 = whole frame)"sv);
+	int height = (int)edPtr->Props.GetPropertyNum("Map height (cells, 0 = whole frame)"sv);
 	sys.cellsPerFrame = (std::size_t)(std::max)(0, (int)edPtr->Props.GetPropertyNum("Limit path calculations (cells per frame, 0 = no limit)"sv));
-	pendingStartImport = edPtr->Props.IsPropChecked("Add backdrops as obstacles on start"sv);
+	readBackdropsOnStart = edPtr->Props.IsPropChecked("Add backdrops as obstacles on start"sv);
 	debugShowMap = edPtr->Props.IsPropChecked("Debug: show the map on screen"sv);
 
-#ifdef _WIN32
-	// Frame size in pixels, used when width/height are 0 ("fit frame")
-	if (gw <= 0) gw = (rhPtr->rhLevelSx + cell - 1) / cell;
-	if (gh <= 0) gh = (rhPtr->rhLevelSy + cell - 1) / cell;
-#else
-	if (gw <= 0) gw = 64;
-	if (gh <= 0) gh = 64;
-#endif
-	sys.ResizeGrid(gw, gh, (float)cell, 0.f, 0.f);
-	FlowLog::Info("grid %d x %d cells of %d px; limit %zu cells per frame; import Fusion obstacles on start: %s", gw, gh, cell, sys.cellsPerFrame, pendingStartImport ? "yes" : "no");
+	int frameWidth, frameHeight;
+	FrameSizeInCells(cell, frameWidth, frameHeight);
+	NewMap(width > 0 ? width : frameWidth, height > 0 ? height : frameHeight, cell, 0, 0, "Properties");
+	FlowLog::Info("map %d x %d cells of %d px; limit %zu cells per frame; add backdrops on start: %s",
+		sys.map.width, sys.map.height, cell, sys.cellsPerFrame, readBackdropsOnStart ? "yes" : "no");
 }
 
 Extension::~Extension()
@@ -99,33 +95,66 @@ Extension::~Extension()
 	FlowLog::Mark(FlowLog::C_Destruct);
 	DebugFreeBrushes();
 	FlowLog::Info("extension destroyed");
-	FlowLog::Logger::Get().RemoveCrashHandlers();
+	if (watchingCrashes)
+		FlowLog::Logger::Get().RemoveCrashHandlers();
 }
 
-// Runs every tick of Fusion's runtime
+void Extension::WatchForCrashes()
+{
+	if (watchingCrashes || FlowLog::Logger::Get().Path().empty())
+		return;
+	FlowLog::Logger::Get().InstallCrashHandlers();
+	watchingCrashes = true;
+}
+
+// Objects destroyed while they were obstacles or areas to avoid would otherwise stay on the map for good.
+void Extension::ForgetDestroyedObjects()
+{
+#ifdef _WIN32
+	for (auto it = objectObstacles.begin(); it != objectObstacles.end();)
+	{
+		if (Runtime.RunObjPtrFromFixed(it->first))
+		{
+			++it;
+			continue;
+		}
+		sys.map.AddObjectCells(it->second, -1);
+		it = objectObstacles.erase(it);
+	}
+	std::vector<int> gone;
+	for (const auto& area : sys.map.areas)
+		if (area.first >= 0 && !Runtime.RunObjPtrFromFixed(area.first)) // negative keys are positions, not objects
+			gone.push_back(area.first);
+	for (const int key : gone)
+		sys.map.RemoveArea(key);
+#endif
+}
+
+// Runs every frame
 REFLAG Extension::Handle()
 {
 	FlowLog::Mark(FlowLog::C_Handle);
 	FP_TRY
-	if (pendingStartImport)
+	if (readBackdropsOnStart)
 	{
-		pendingStartImport = false;
-		ImportFusionObstacles(-1);
+		readBackdropsOnStart = false;
+		ReadBackdrops(-1, sys.map.AllCells(), false);
 	}
-	// Objects that keep their distance from each other: note where everybody is this tick
+	ForgetDestroyedObjects();
+	// Objects with personal space: note where everybody is this frame
 	if (!avoidGroups.empty())
 		RefreshAgents();
-	// Ages the field cache and continues any unfinished builds within the per-frame budget
+	// Forgets path fields nobody asks for any more, and continues calculations within the per-frame limit
 	sys.Update();
 
 	// What a crash report should say about the current state
 	FlowLog::Snapshot snap;
-	snap.gridW = sys.grid.width; snap.gridH = sys.grid.height; snap.cell = sys.grid.cellSize;
+	snap.mapW = sys.map.width; snap.mapH = sys.map.height; snap.cell = sys.map.cellSize;
 	snap.fields = (int)sys.fields.size(); snap.agents = (int)sys.crowd.agents.size(); snap.groups = (int)avoidGroups.size();
-	snap.obstacleObjects = (int)objectObstacles.size(); snap.areas = (int)sys.grid.zones.size();
+	snap.obstacleObjects = (int)objectObstacles.size(); snap.areas = (int)sys.map.areas.size();
 	FlowLog::Logger::Get().SetSnapshot(snap);
 
-	// On-screen debug drawing: cover the window so Fusion asks us to draw, and redraw every frame.
+	// On-screen debug drawing: cover the window so Fusion asks the object to draw, and redraw every frame.
 	// When it is turned off, one last redraw clears the screen.
 	if (DebugDrawingOn() || debugWasShown)
 	{
@@ -390,13 +419,13 @@ void Extension::DebugDraw()
 	const int ww = rhPtr->rh3.rh3WindowSx, wh = rhPtr->rh3.rh3WindowSy;
 	if (ww <= 0 || wh <= 0)
 		return;
-	sys.grid.Refresh();
+	sys.map.Refresh();
 
-	std::vector<FlowPath::DebugFill> fills;
-	fills.reserve(1024);
+	std::vector<FlowPath::DebugFill>& fills = debugFills;
+	fills.clear();
 	const float vx0 = (float)wx, vy0 = (float)wy, vx1 = (float)(wx + ww), vy1 = (float)(wy + wh);
 	if (debugShowMap)
-		FlowPath::CollectDebugCells(sys.grid, true, 0.f, vx0, vy0, vx1, vy1, fills);
+		FlowPath::CollectDebugCells(sys.map, true, 0.f, vx0, vy0, vx1, vy1, fills);
 
 	// Each shown object type: cells too close to walls for its size, then per instance its pathfinding size (cyan),
 	// personal space (green), rectangle (dark red) and hotspot (magenta cross).
@@ -415,7 +444,7 @@ void Extension::DebugDraw()
 			radius = (std::max)(radius, PathRadius(ho, sizePercent));
 		}
 		if (radius > 0.f)
-			FlowPath::CollectDebugCells(sys.grid, false, radius, vx0, vy0, vx1, vy1, fills);
+			FlowPath::CollectDebugCells(sys.map, false, radius, vx0, vy0, vx1, vy1, fills);
 		for (HeaderObject* const ho : objects)
 		{
 			const float x = (float)ho->get_X(), y = (float)ho->get_Y();
