@@ -20,7 +20,7 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 {
 	// Crash and error logging first, so even a problem in the rest of the set-up is recorded
 	FlowLog::Logger::Get().InstallCrashHandlers();
-	FlowLog::Logger::Get().BeginSession("Flow Field Pathfinding started");
+	FlowLog::Logger::Get().BeginSession("Directional pathfinder started");
 	FlowLog::Mark(FlowLog::C_Construct);
 
 	LinkAction(0, CreateGrid);

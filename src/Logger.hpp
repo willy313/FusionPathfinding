@@ -230,14 +230,14 @@ namespace FlowLog
 		std::wstring dir(exe);
 		const size_t slash = dir.find_last_of(L"\\/");
 		dir = slash == std::wstring::npos ? L"" : dir.substr(0, slash + 1);
-		std::wstring candidate = dir + L"FlowFieldPathfinding.log";
+		std::wstring candidate = dir + L"DirectionalPathfinder.log";
 		std::FILE* f = _wfopen(candidate.c_str(), L"ab");
 		if (f) std::fclose(f);
 		else
 		{
 			wchar_t tmp[MAX_PATH] = {};
 			GetTempPathW(MAX_PATH, tmp);
-			candidate = std::wstring(tmp) + L"FlowFieldPathfinding.log";
+			candidate = std::wstring(tmp) + L"DirectionalPathfinder.log";
 		}
 		path = detail::Narrow(candidate.c_str());
 		PrepareWidePath();
@@ -384,7 +384,7 @@ namespace FlowLog
 	}
 	inline std::FILE* Logger::OpenForAppend(const std::string& utf8Path) { return std::fopen(utf8Path.c_str(), "ab"); }
 	inline void Logger::PrepareWidePath() {}
-	inline void Logger::ChooseDefaultPath() { path = "FlowFieldPathfinding.log"; }
+	inline void Logger::ChooseDefaultPath() { path = "DirectionalPathfinder.log"; }
 	inline void Logger::RotateIfLarge() {}
 	inline void Logger::InstallCrashHandlers() {}
 	inline void Logger::RemoveCrashHandlers() {}

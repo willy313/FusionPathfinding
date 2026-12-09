@@ -1,0 +1,566 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Directional pathfinder menu editor</title>
+<meta name="claude:search" content="An editor for the event-editor menus of a Clickteam Fusion pathfinding extension. Open submenus styled like grey Windows popup menus, drag actions, conditions and expressions between them, edit their texts and the Properties panel, then copy a summary of the changes. Similar to a menu designer or a UI layout tool.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&display=swap" rel="stylesheet">
+<style>
+/* VOICE work tool: an editor for an extension's menus, used by its author
+   IDEA Fusion's event-editor popup menus: grey Windows menus that cascade to the right
+   PICTURE the menu itself, closed submenus that open on click, entries dragged between them
+   COLOUR page white with black ink and signal red; the menus keep Windows' own grey and blue, in both themes
+   TYPE Archivo wide 800 for titles, Archivo for the page, Segoe UI inside the menus as in Fusion
+   LAYOUT header, tabs, then menu stage left and sticky inspector right; stacked under 900px */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#111,#eee);--mut:light-dark(#666,#9a9a9a);--line:light-dark(#d4d4d4,#333);--panel:light-dark(#fff,#181818);--soft:light-dark(#f3f3f3,#1f1f1f);--red:#e4002b}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 Archivo,system-ui,sans-serif;overflow-x:clip}
+.band{padding:22px max(4vw,16px)}
+header{border-top:6px solid var(--ink);display:flex;flex-wrap:wrap;gap:16px 24px;align-items:end;justify-content:space-between}
+h1{font:800 clamp(28px,4vw,42px)/1.05 Archivo,sans-serif;font-stretch:112%;letter-spacing:-.02em;margin:0}
+header p{margin:6px 0 0;color:var(--mut);max-width:64ch}
+.acts{display:flex;flex-wrap:wrap;gap:8px}
+button{font:600 14px Archivo,sans-serif;min-height:40px;padding:0 14px;border:1.5px solid var(--ink);background:var(--bg);color:var(--ink);border-radius:4px;cursor:pointer}
+button:hover{background:var(--soft)}
+button:disabled{opacity:.4;cursor:default}
+button:focus-visible,input:focus-visible,textarea:focus-visible,.mi:focus-visible{outline:3px solid var(--red);outline-offset:1px}
+button.primary{background:var(--red);border-color:var(--red);color:#fff}
+.badge{display:inline-block;min-width:1.6em;padding:0 6px;margin-left:6px;border-radius:99px;background:#fff;color:var(--red);font-size:13px;line-height:1.6em}
+nav.band{display:flex;flex-wrap:wrap;gap:4px;border-bottom:1.5px solid var(--ink);padding-block:0}
+nav button{border:0;border-radius:0;background:transparent;border-bottom:4px solid transparent;margin-bottom:-1.5px;min-height:46px}
+nav button[aria-selected=true]{border-bottom-color:var(--red)}
+nav button small{color:var(--mut);font-weight:500;margin-left:4px}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,380px);gap:28px;align-items:start}
+@media(max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
+.tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+.chip{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 12px;border:1.5px dashed var(--ink);border-radius:4px;font-weight:600;font-size:14px;cursor:grab;user-select:none;background:var(--bg)}
+.chip:hover{background:var(--soft)}
+.tools .hint{color:var(--mut);font-size:14px;margin:0}
+.warn{color:var(--red);font-size:14px;margin:0 0 10px}
+.scroll{overflow:auto;padding:4px 4px 16px}
+.stage{position:relative;min-height:200px}
+/* the menus: Windows / Fusion look, light in both themes */
+.fm{position:absolute;background:#f2f2f2;border:1px solid #ccc;box-shadow:3px 3px 4px rgba(0,0,0,.28);padding:2px 0;font:12px/1 "Segoe UI",Tahoma,system-ui,sans-serif;color:#000;width:max-content;min-width:190px;max-width:380px;color-scheme:light}
+.fm.static{position:static;box-shadow:none;margin-top:16px;min-height:60px}
+.fm .cap{padding:6px 10px 6px 30px;color:#555;font-style:italic;border-bottom:1px solid #ddd;margin-bottom:2px}
+.mi{display:flex;align-items:center;height:24px;padding:0 30px 0 30px;white-space:nowrap;cursor:default;position:relative;border:1px solid transparent;margin:0 2px}
+.mi:hover{background:#e5f3ff;border-color:#cce8ff}
+.mi.sel,.mi.open{background:#cce8ff;border-color:#99d1ff}
+.mi.sub::after{content:"";position:absolute;right:10px;top:7px;border:4px solid transparent;border-left:5px solid #000;border-right:0}
+.mi.head{color:#6d6d6d}
+.mi.sep{height:9px}
+.mi.sep::before{content:"";position:absolute;left:28px;right:2px;top:4px;border-top:1px solid #d7d7d7}
+.mi.sep.sel::before,.mi.sep:hover::before{border-top-color:#7aa7d6}
+.mi .dot{position:absolute;left:10px;top:8px;width:7px;height:7px;border-radius:50%;background:var(--red)}
+.mi.new .lab{color:#b3001f}
+.mi.new .lab::after{content:" (new)";color:#b3001f;font-style:italic}
+.mi.drag{opacity:.35}
+.mi.db::before,.mi.da::after{content:"";position:absolute;left:0;right:0;height:2px;background:#0078d7;z-index:2}
+.mi.db::before{top:-2px}
+.mi.da::after{bottom:-2px;border:0;right:0;top:auto}
+.mi.sub.da::after{border:0;right:0;top:auto;bottom:-2px}
+.mi.di{outline:2px dashed #0078d7;outline-offset:-2px}
+.fm.dz{outline:2px dashed #0078d7}
+.empty-sub{padding:6px 30px;color:#888;font-style:italic}
+aside{position:sticky;top:12px}
+@media(max-width:900px){aside{position:static}}
+.card{border:1.5px solid var(--ink);border-radius:4px;padding:18px;background:var(--panel)}
+.card h2{font:800 21px/1.15 Archivo,sans-serif;font-stretch:112%;margin:0 0 4px;overflow-wrap:anywhere}
+.meta{color:var(--mut);font-size:13px;margin:0 0 10px}
+label{display:block;font-weight:600;font-size:14px;margin:12px 0 4px}
+input,textarea{width:100%;font:16px Archivo,sans-serif;padding:8px 10px;border:1.5px solid var(--line);border-radius:4px;background:var(--bg);color:var(--ink)}
+textarea{resize:vertical;min-height:64px}
+.prev{margin-top:14px;padding:12px;background:var(--soft);border-radius:4px;overflow-wrap:anywhere}
+.prev b{font-weight:600;color:var(--mut);display:block;font-size:13px;margin-bottom:4px}
+.prev .p{color:var(--red);font-weight:600}
+.ptype{color:var(--mut);font-weight:500}
+.row{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.row button{min-height:36px;font-size:13px;padding:0 10px}
+.row .lbl{width:100%;font-size:13px;color:var(--mut);font-weight:600}
+.out{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px}
+@media(max-width:900px){.out{grid-template-columns:minmax(0,1fr)}}
+.out h2{font:800 21px/1.1 Archivo,sans-serif;font-stretch:112%;margin:0 0 8px}
+pre{overflow-x:auto;background:var(--soft);padding:14px;border-radius:4px;font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;min-height:120px;max-height:520px;white-space:pre-wrap;overflow-wrap:anywhere}
+.ol{font:14px/1.5 ui-monospace,Menlo,Consolas,monospace;min-height:460px;white-space:pre;overflow-wrap:normal;overflow-x:auto}
+.msg{font-size:14px;color:var(--mut);min-height:1.5em;margin:6px 0 0}
+.msg.err{color:var(--red)}
+/* properties: Fusion's property panel */
+.pg{font:12px/1.35 "Segoe UI",Tahoma,system-ui,sans-serif;background:#fff;color:#000;border:1px solid #a0a0a0;color-scheme:light;max-width:720px}
+.pg .pr{display:grid;grid-template-columns:minmax(0,40%) minmax(0,1fr);border-bottom:1px solid #e3e3e3;cursor:default}
+.pg .pr>span{padding:5px 8px}
+.pg .pr>span:first-child{border-right:1px solid #e3e3e3}
+.pg .pr .inf{color:#555}
+.pg .pr.h{background:#dfe6ee;font-weight:700;grid-template-columns:1fr}
+.pg .pr.h>span:first-child{border:0}
+.pg .pr.sel{background:#cce8ff}
+.pg .pr .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--red);margin-left:6px}
+</style>
+</head>
+<body>
+<header class="band">
+  <div>
+    <h1>Directional pathfinder menu editor</h1>
+    <p>Click a submenu to open it, click an entry to see and edit its texts. Drag entries to move them; drag a new action, separator, heading or submenu in from the bar above the menu. Then copy the changes and paste them in the chat.</p>
+  </div>
+  <div class="acts">
+    <button id="reset" type="button">Reset all</button>
+    <button id="copy" class="primary" type="button">Copy changes<span class="badge" id="count">0</span></button>
+  </div>
+</header>
+<nav class="band" role="tablist" id="tabs"></nav>
+<main class="band grid">
+  <section>
+    <div class="tools" id="tools"></div>
+    <div id="warn"></div>
+    <div id="view"></div>
+  </section>
+  <aside id="insp"></aside>
+</main>
+<section class="band out">
+  <div>
+    <h2>General notes</h2>
+    <textarea id="general" rows="6" placeholder="Anything else: new actions, effects, ideas…"></textarea>
+  </div>
+  <div>
+    <h2>Changes to send</h2>
+    <pre id="changes"></pre>
+    <p class="msg" id="copymsg"></p>
+  </div>
+</section>
+<script>
+{
+const DATA = {"menus": {"actions": [{"sub": "Grid", "items": ["CreateGrid", "CreateGridFitFrame", "ClearObstacles"]}, {"sub": "Obstacles", "items": ["AddFusionObstacles", "AddFusionObstaclesAtLayer", "AddObjectsAsObstacles", "RemoveObjectsAsObstacles", "RescanFusionObstaclesInArea", "RescanAllFusionObstacles", "SetFusionObstaclePrecision"]}, {"sub": "Areas to avoid (soft obstacles)", "items": ["AddObjectsToAvoid", "AddPositionToAvoid", "RemoveObjectsToAvoid", "ClearAreasToAvoid"]}, {"sub": "Avoid each other (crowds)", "items": ["MakeObjectsAvoidEachOther", "StopObjectsAvoidingEachOther"]}, {"sub": "Performance", "items": ["SetCellsPerFrame"]}, {"sub": "Debug", "items": ["DebugSaveGridImage", "DebugSaveBoundaryImage"]}, {"sub": "Size and logging", "items": ["SetPathfindingSizePercent", "SetLogFile"]}], "conditions": ["PositionIsBlocked", "PathBetweenObjectsIsClear", "PathBetweenPositionsIsClear", "ObjectReachedDestination", "AnyObjectReachedDestination", "AnyPathBetweenObjectsIsClear"], "expressions": [{"sub": "Direction", "items": ["Direction", "DirectionAt"]}, {"sub": "Path", "items": ["PathDistance", "PathDistanceAt", "HasPath", "HasPathAt", "HasReached"]}, {"sub": "Grid info", "items": ["IsBlocked", "GridWidth", "GridHeight", "CellSize", "BlockedCells", "CachedTargets"]}, {"sub": "Log", "items": ["LastError", "LogPath"]}]}, "hidden": {"actions": []}, "actions": [{"fn": "CreateGrid", "label": "Create grid", "title": "Create grid: %0 x %1 cells, %2 px per cell, top-left corner at (%3, %4)", "params": [["Integer", "Grid width in cells"], ["Integer", "Grid height in cells"], ["Integer", "Cell size in pixels (smaller = more precise, slower)"], ["Integer", "X of the grid's top-left corner (usually 0)"], ["Integer", "Y of the grid's top-left corner (usually 0)"]], "group": "Grid"}, {"fn": "CreateGridFitFrame", "label": "Create grid covering the whole frame", "title": "Create grid covering the whole frame, %0 px per cell", "params": [["Integer", "Cell size in pixels (smaller = more precise, slower)"]], "group": "Grid"}, {"fn": "ClearObstacles", "label": "Clear all obstacles", "title": "Clear all obstacles from the grid", "params": [], "group": "Grid"}, {"fn": "AddFusionObstacles", "label": "Add Fusion obstacles (all layers)", "title": "Add Fusion obstacles to the grid (all layers)", "params": [], "group": "Obstacles"}, {"fn": "AddFusionObstaclesAtLayer", "label": "Add Fusion obstacles on one layer", "title": "Add Fusion obstacles on layer %0 to the grid", "params": [["Integer", "Layer number to scan for obstacles"]], "group": "Obstacles"}, {"fn": "AddObjectsAsObstacles", "label": "Add objects as obstacles", "title": "Add %0 to the grid as obstacles", "params": [["Object", "Objects to turn into obstacles (add again after they move)"]], "group": "Obstacles"}, {"fn": "RemoveObjectsAsObstacles", "label": "Remove objects from obstacles", "title": "Remove %0 from the grid's obstacles", "params": [["Object", "Objects to remove from the obstacles"]], "group": "Obstacles"}, {"fn": "SetCellsPerFrame", "label": "Limit work per frame", "title": "Limit pathfinding work to %0 cells per frame (0 = no limit)", "params": [["Integer", "Cells per frame (0 = no limit)"]], "group": "Performance"}, {"fn": "AddObjectsToAvoid", "label": "Add objects as areas to avoid", "title": "Add %0 as areas to avoid, padding %1 px", "params": [["Object", "Objects to avoid (add again after they move)"], ["Integer", "Padding in pixels around the area to avoid"]], "group": "Areas to avoid (soft obstacles)"}, {"fn": "AddPositionToAvoid", "label": "Add position as an area to avoid", "title": "Add position (%0, %1) as an area to avoid, padding %2 px", "params": [["Integer", "X position of the area"], ["Integer", "Y position of the area"], ["Integer", "Radius of the area to avoid in pixels"]], "group": "Areas to avoid (soft obstacles)"}, {"fn": "RemoveObjectsToAvoid", "label": "Remove objects from areas to avoid", "title": "Remove %0 from the areas to avoid", "params": [["Object", "Objects to stop avoiding"]], "group": "Areas to avoid (soft obstacles)"}, {"fn": "ClearAreasToAvoid", "label": "Clear all areas to avoid", "title": "Clear all areas to avoid", "params": [], "group": "Areas to avoid (soft obstacles)"}, {"fn": "MakeObjectsAvoidEachOther", "label": "Make objects keep their distance from each other", "title": "Make %0 keep their distance from each other, personal space radius %1 px", "params": [["Object", "Objects that keep their distance from each other"], ["Integer", "Personal space radius in pixels (0 = automatic)"]], "group": "Avoid each other (crowds)"}, {"fn": "StopObjectsAvoidingEachOther", "label": "Stop objects keeping their distance", "title": "Stop all objects keeping their distance from each other", "params": [], "group": "Avoid each other (crowds)"}, {"fn": "DebugSaveGridImage", "label": "Debug: save grid image", "title": "Debug: save an image of the grid (obstacles and areas to avoid) to %0", "params": [["Text", "PNG file name, e.g. grid.png"]], "group": "Debug"}, {"fn": "DebugSaveBoundaryImage", "label": "Debug: save boundary image", "title": "Debug: save an image of the boundary of %0 to %1", "params": [["Object", "Objects whose boundary to show"], ["Text", "PNG file name, e.g. boundary.png"]], "group": "Debug"}, {"fn": "RescanFusionObstaclesInArea", "label": "Rescan Fusion obstacles in an area", "title": "Rescan Fusion obstacles in the area at (%0, %1), %2 x %3 px, layer %4", "params": [["Integer", "X of the area's top-left corner"], ["Integer", "Y of the area's top-left corner"], ["Integer", "Width of the area in pixels"], ["Integer", "Height of the area in pixels"], ["Integer", "Layer (-1 = all layers)"]], "group": "Obstacles"}, {"fn": "RescanAllFusionObstacles", "label": "Rescan all Fusion obstacles", "title": "Rescan all Fusion obstacles", "params": [], "group": "Obstacles"}, {"fn": "SetFusionObstaclePrecision", "label": "Set Fusion obstacle precision", "title": "Set Fusion obstacle precision to %0 (0 = cautious, 1 = balanced)", "params": [["Integer", "Precision (0 = cautious, 1 = balanced)"]], "group": "Obstacles"}, {"fn": "SetPathfindingSizePercent", "label": "Set pathfinding size of objects", "title": "Set pathfinding size of objects to %0 percent", "params": [["Integer", "Percent of the object's own size (100 = own size)"]], "group": "Size and logging"}, {"fn": "SetLogFile", "label": "Set log file", "title": "Set log file to %0", "params": [["Text", "File name or path of the log file"]], "group": "Size and logging"}], "conditions": [{"fn": "PositionIsBlocked", "label": "Position is inside an obstacle", "title": "%o : Position (%0, %1) is inside an obstacle", "params": [["Integer", "X position in pixels"], ["Integer", "Y position in pixels"]], "group": "(top level)", "trigger": false}, {"fn": "PathBetweenObjectsIsClear", "label": "All objects have a clear path", "title": "%o : All of %0 have a clear path to %1", "params": [["Object", "Objects that want to reach the target"], ["Object", "The target object"]], "group": "(top level)", "trigger": false}, {"fn": "PathBetweenPositionsIsClear", "label": "Path between positions is clear", "title": "%o : Path between (%0, %1) and (%2, %3) is clear for radius %4 px", "params": [["Integer", "X of the start position"], ["Integer", "Y of the start position"], ["Integer", "X of the target position"], ["Integer", "Y of the target position"], ["Integer", "Radius of the moving object in pixels"]], "group": "(top level)", "trigger": false}, {"fn": "ObjectReachedDestination", "label": "All objects have reached their destination", "title": "%o : All of %0 have reached %1 (within %2 px)", "params": [["Object", "Objects heading for the target"], ["Object", "The target object"], ["Integer", "Distance in pixels that counts as reached"]], "group": "(top level)", "trigger": false}, {"fn": "AnyObjectReachedDestination", "label": "At least one object has reached its destination", "title": "%o : At least one of %0 has reached %1 (within %2 px)", "params": [["Object", "Objects heading for the target"], ["Object", "The target object"], ["Integer", "Distance in pixels that counts as reached"]], "group": "(top level)", "trigger": false}, {"fn": "AnyPathBetweenObjectsIsClear", "label": "At least one object has a clear path", "title": "%o : At least one of %0 has a clear path to %1", "params": [["Object", "Objects that want to reach the target"], ["Object", "The target object"]], "group": "(top level)", "trigger": false}], "expressions": [{"fn": "Direction", "label": "Direction from object A to object B", "title": "Direction(", "params": [["Integer", "Fixed value of the object that wants to move"], ["Integer", "Fixed value of the object to move toward"], ["Integer", "Directions (4, 8, 16, 32 or 360)"]], "group": "Direction", "ret": "Float"}, {"fn": "DirectionAt", "label": "Direction from position A to position B", "title": "DirectionAt(", "params": [["Float", "X of the object that wants to move"], ["Float", "Y of the object that wants to move"], ["Float", "X to move toward"], ["Float", "Y to move toward"], ["Float", "Radius of the moving object"], ["Integer", "Directions (4, 8, 16, 32 or 360)"]], "group": "Direction", "ret": "Float"}, {"fn": "PathDistance", "label": "Path distance between objects", "title": "PathDistance(", "params": [["Integer", "Fixed value of the object that wants to move"], ["Integer", "Fixed value of the object to move toward"]], "group": "Path", "ret": "Float"}, {"fn": "PathDistanceAt", "label": "Path distance between positions", "title": "PathDistanceAt(", "params": [["Float", "X of A"], ["Float", "Y of A"], ["Float", "X of B"], ["Float", "Y of B"], ["Float", "Radius of the moving object"]], "group": "Path", "ret": "Float"}, {"fn": "HasPath", "label": "Is the path between objects clear?", "title": "HasPath(", "params": [["Integer", "Fixed value of the object that wants to move"], ["Integer", "Fixed value of the object to move toward"]], "group": "Path", "ret": "Integer"}, {"fn": "HasPathAt", "label": "Is the path between positions clear?", "title": "HasPathAt(", "params": [["Float", "X of A"], ["Float", "Y of A"], ["Float", "X of B"], ["Float", "Y of B"], ["Float", "Radius of the moving object"]], "group": "Path", "ret": "Integer"}, {"fn": "IsBlocked", "label": "Is a position blocked?", "title": "IsBlocked(", "params": [["Float", "X position"], ["Float", "Y position"]], "group": "Grid info", "ret": "Integer"}, {"fn": "GridWidth", "label": "Grid width in cells", "title": "GridWidth(", "params": [], "group": "Grid info", "ret": "Integer"}, {"fn": "GridHeight", "label": "Grid height in cells", "title": "GridHeight(", "params": [], "group": "Grid info", "ret": "Integer"}, {"fn": "CellSize", "label": "Cell size in pixels", "title": "CellSize(", "params": [], "group": "Grid info", "ret": "Integer"}, {"fn": "BlockedCells", "label": "Number of blocked cells", "title": "BlockedCells(", "params": [], "group": "Grid info", "ret": "Integer"}, {"fn": "CachedTargets", "label": "Number of cached targets", "title": "CachedTargets(", "params": [], "group": "Grid info", "ret": "Integer"}, {"fn": "LastError", "label": "Last error written to the log", "title": "LastError$(", "params": [], "group": "Log", "ret": "Text"}, {"fn": "LogPath", "label": "Path of the log file", "title": "LogPath$(", "params": [], "group": "Log", "ret": "Text"}, {"fn": "HasReached", "label": "Has the object reached its destination?", "title": "HasReached(", "params": [["Integer", "Fixed value of the object that wants to move"], ["Integer", "Fixed value of the object to move toward"], ["Integer", "Distance in pixels that counts as reached"]], "group": "Path", "ret": "Integer"}], "props": [{"kind": "spin", "title": "Cell size (pixels)", "info": "Size of one grid cell in pixels. Smaller cells follow walls more precisely but cost more to calculate. 16 works well for most games; try 8 for tight spaces."}, {"kind": "spin", "title": "Grid width (cells, 0 = fit frame)", "info": "Number of cells across the grid. Leave at 0 to cover the whole frame width."}, {"kind": "spin", "title": "Grid height (cells, 0 = fit frame)", "info": "Number of cells down the grid. Leave at 0 to cover the whole frame height."}, {"kind": "checkbox", "title": "Import Fusion obstacles on start", "info": "Tick to copy Fusion's own obstacle objects (backdrops set to Obstacle) into the grid when the frame starts. The Add Fusion obstacles action does the same at any time."}, {"kind": "spin", "title": "Cells processed per frame (0 = unlimited)", "info": "Limits how many cells are processed each frame when targets move, spreading the work over several frames. 0 = no limit, so answers are always up to date. Try 20000 if the game stutters."}]};
+const KINDS = { actions: "Actions", conditions: "Conditions", expressions: "Expressions", props: "Properties" };
+const NEWNAME = { actions: "New action", conditions: "New condition", expressions: "New expression" };
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
+const clone = o => JSON.parse(JSON.stringify(o));
+const KEY = "dirpath-menu-editor-v1-" + (() => { let h = 0; const s = JSON.stringify(DATA); for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return h; })();
+let uid = 1;
+const nid = () => "n" + (uid++);
+
+function fromSpec(list) {
+  return list.map(n => {
+    if (typeof n !== "string") return { id: nid(), t: "sub", name: n.sub, items: fromSpec(n.items) };
+    if (n === "---") return { id: nid(), t: "sep" };
+    if (/^\(.*\)$/.test(n)) return { id: nid(), t: "head", text: n.slice(1, -1) };
+    return { id: nid(), t: "item", fn: n };
+  });
+}
+function freshMenus() { const m = {}; for (const k of ["actions", "conditions", "expressions"]) m[k] = fromSpec(DATA.menus[k]); return m; }
+// Entries already hidden in the extension (replaced or retired) are left out of the editor altogether.
+const RETIRED = { actions: new Set(DATA.hidden.actions || []), conditions: new Set(), expressions: new Set() };
+function freshHidden() { return { actions: [], conditions: [], expressions: [] }; }
+function fresh() {
+  return { tab: "actions", sel: null, open: [], cur: { actions: clone(DATA.actions), conditions: clone(DATA.conditions), expressions: clone(DATA.expressions), props: clone(DATA.props) },
+    menus: freshMenus(), hidden: freshHidden(), notes: {}, general: "", textMode: false, uid: 0 };
+}
+let st = fresh();
+const ORIG = { menus: freshMenus(), hidden: freshHidden() };
+try { const s = JSON.parse(localStorage.getItem(KEY) || "null"); if (s && s.menus) { st = Object.assign(st, s, { textMode: false }); uid = Math.max(uid, s.uid || 0); } } catch (e) {}
+const save = () => { st.uid = uid; try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {} };
+
+const byFn = k => Object.fromEntries(st.cur[k].map(x => [x.fn, x]));
+const origFn = k => Object.fromEntries(DATA[k].map(x => [x.fn, x]));
+
+// ---- tree helpers
+function locate(list, id, parent = null) {
+  for (let i = 0; i < list.length; i++) {
+    const n = list[i];
+    if (n.id === id) return { list, i, node: n, parent };
+    if (n.t === "sub") { const r = locate(n.items, id, n); if (r) return r; }
+  }
+  return null;
+}
+const contains = (n, id) => n.t === "sub" && n.items.some(c => c.id === id || contains(c, id));
+function fnsIn(n) { return n.t === "item" ? [n.fn] : n.t === "sub" ? n.items.flatMap(fnsIn) : []; }
+function openPath() {   // keep only the open submenus that still nest
+  let list = st.menus[st.tab], out = [];
+  for (const id of st.open) { const n = list.find(x => x.id === id && x.t === "sub"); if (!n) break; out.push(id); list = n.items; }
+  st.open = out; return out;
+}
+function levelOf(id) {   // which open panel a node is in (0 = top menu), or -1
+  const lists = [st.menus[st.tab]]; let list = st.menus[st.tab];
+  for (const oid of st.open) { const n = list.find(x => x.id === oid); if (!n) break; list = n.items; lists.push(list); }
+  return lists.findIndex(l => l.some(x => x.id === id));
+}
+function pathTo(id) {   // ids of the submenus around a node
+  const walk = (list, acc) => { for (const n of list) { if (n.id === id) return acc; if (n.t === "sub") { const r = walk(n.items, acc.concat(n.id)); if (r) return r; } } return null; };
+  return walk(st.menus[st.tab], []) || [];
+}
+
+// ---- texts
+function sentence(k, x) {
+  if (k === "expressions") return esc(x.title) + " " + ["\"Directional pathfinder\""].concat(x.params.map(p => "<span class=p>&gt;" + esc(p[1]) + "&lt;</span>")).join(", ") + " )";
+  return esc(x.title).replace(/%o/g, "Directional pathfinder").replace(/%(\d+)/g, (m, n) => x.params[+n] ? "<span class=p>" + esc(x.params[+n][1]) + "</span>" : m);
+}
+const plain = (k, x) => { const d = document.createElement("div"); d.innerHTML = sentence(k, x); return d.textContent; };
+function textChanged(k, x) { const o = origFn(k)[x.fn]; return o.label !== x.label || o.title !== x.title || o.params.some((p, i) => p[1] !== x.params[i][1]); }
+const noteOf = (k, key) => (st.notes[k + ":" + key] || "").trim();
+
+// ---- layout as text
+function toText(nodes, k, d = 0) {
+  const it = byFn(k), pad = "    ".repeat(d); let out = [];
+  for (const n of nodes) {
+    if (n.t === "sep") out.push(pad + "---");
+    else if (n.t === "head") out.push(pad + "(" + n.text + ")");
+    else if (n.t === "sub") { out.push(pad + n.name + " >"); out = out.concat(toText(n.items, k, d + 1)); }
+    else if (n.t === "item") out.push(pad + (it[n.fn] ? it[n.fn].label : n.fn) + "   [" + n.fn + "]");
+    else out.push(pad + n.label + "   [new]");
+  }
+  return out;
+}
+function parseText(text, k) {
+  const it = byFn(k), root = { items: [] }, stack = [{ d: -1, node: root }], renames = [], seen = new Set(), oldNew = {};
+  const walk = l => l.forEach(n => { if (n.t === "new") oldNew[n.label] = n; if (n.t === "sub") walk(n.items); }); walk(st.menus[k]);
+  text.replace(/\t/g, "    ").split("\n").forEach((raw, i) => {
+    if (!raw.trim()) return;
+    const d = Math.floor((raw.length - raw.trimStart().length) / 4), s = raw.trim();
+    while (stack.length > 1 && stack[stack.length - 1].d >= d) stack.pop();
+    const parent = stack[stack.length - 1].node;
+    if (s === "---") return parent.items.push({ id: nid(), t: "sep" });
+    if (/^\(.*\)$/.test(s)) return parent.items.push({ id: nid(), t: "head", text: s.slice(1, -1) });
+    if (/\s>$/.test(s)) { const sub = { id: nid(), t: "sub", name: s.replace(/\s*>$/, ""), items: [] }; parent.items.push(sub); stack.push({ d, node: sub }); return; }
+    const m = s.match(/^(.*?)\s*\[([A-Za-z0-9_]+)\]$/);
+    if (m && m[2] !== "new") {
+      if (!it[m[2]]) throw new Error("Line " + (i + 1) + ": no entry called [" + m[2] + "]");
+      if (seen.has(m[2])) throw new Error("Line " + (i + 1) + ": [" + m[2] + "] is listed twice");
+      seen.add(m[2]); parent.items.push({ id: nid(), t: "item", fn: m[2] });
+      if (m[1] && m[1] !== it[m[2]].label) renames.push([m[2], m[1]]);
+    } else { const label = m ? m[1] : s; parent.items.push({ id: nid(), t: "new", label, note: oldNew[label] ? oldNew[label].note : "" }); }
+  });
+  return { menu: root.items, renames, missing: st.cur[k].map(x => x.fn).filter(f => !seen.has(f) && !RETIRED[k].has(f)) };
+}
+const layoutText = k => toText(st.menus[k], k).join("\n");
+const origLayoutText = k => { const m = st.menus[k]; st.menus[k] = ORIG.menus[k]; const t = layoutText(k); st.menus[k] = m; return t; };
+const layoutChanged = k => layoutText(k) !== origLayoutText(k) || st.hidden[k].slice().sort().join() !== ORIG.hidden[k].slice().sort().join();
+
+function warnings(k) {
+  const w = [];
+  const walk = (list, top) => list.forEach(n => {
+    if (n.t !== "sub") return;
+    if (!n.items.length) w.push("Submenu \"" + n.name + "\" is empty.");
+    else if (n.items[0].t === "sep") w.push("Submenu \"" + n.name + "\" starts with a separator: Fusion needs an entry or heading first.");
+    walk(n.items, false);
+  });
+  walk(st.menus[k], true);
+  return w;
+}
+
+// ---- rendering
+function rowHTML(k, n, level) {
+  const sel = st.sel === n.id ? " sel" : "", open = st.open[level] === n.id ? " open" : "";
+  const a = " draggable=true tabindex=0 data-id='" + n.id + "' data-level=" + level;
+  if (n.t === "sep") return "<div class='mi sep" + sel + "'" + a + " title='Separator'></div>";
+  if (n.t === "head") return "<div class='mi head" + sel + "'" + a + "><span class=lab>" + esc(n.text) + "</span></div>";
+  if (n.t === "sub") return "<div class='mi sub" + sel + open + "'" + a + ">" + (noteOf(st.tab, n.id) ? "<span class=dot></span>" : "") + "<span class=lab>" + esc(n.name) + "</span></div>";
+  if (n.t === "new") return "<div class='mi new" + sel + "'" + a + "><span class=dot></span><span class=lab>" + esc(n.label) + "</span></div>";
+  const x = byFn(k)[n.fn]; if (!x) return "";
+  const ch = textChanged(k, x) || noteOf(k, x.fn);
+  return "<div class='mi" + sel + "'" + a + " title='" + esc(plain(k, x)) + "'>" + (ch ? "<span class=dot></span>" : "") + "<span class=lab>" + esc(x.label) + "</span></div>";
+}
+function panelHTML(k, list, level, listId) {
+  return "<div class=fm data-list='" + listId + "' data-plevel=" + level + ">" + (list.length ? list.map(n => rowHTML(k, n, level)).join("") : "<div class=empty-sub>Empty: drag entries here</div>") + "</div>";
+}
+function renderMenus() {
+  const k = st.tab, view = document.getElementById("view"); openPath();
+  let list = st.menus[k], html = panelHTML(k, list, 0, "root");
+  st.open.forEach((id, i) => { const n = list.find(x => x.id === id); list = n.items; html += panelHTML(k, list, i + 1, id); });
+  const hid = st.hidden[k];
+  view.innerHTML = "<div class=scroll><div class=stage id=stage>" + html + "</div></div>" +
+    "<div class='fm static' data-list=hidden><div class=cap>Not in the menu: drag entries here to take them out, or from here back into the menu</div>" +
+    (hid.length ? hid.map(fn => { const x = byFn(k)[fn]; return "<div class=mi draggable=true tabindex=0 data-hidden='" + esc(fn) + "'><span class=lab>" + esc(x ? x.label : fn) + "</span></div>"; }).join("") : "<div class=empty-sub>Nothing</div>") + "</div>";
+  place();
+  const w = warnings(k); document.getElementById("warn").innerHTML = w.map(s => "<p class=warn>" + esc(s) + "</p>").join("");
+}
+function place() {
+  const stage = document.getElementById("stage"); if (!stage) return;
+  const ps = [...stage.querySelectorAll(".fm")]; let right = 0, bottom = 0;
+  ps.forEach((p, i) => {
+    let x = 0, y = 0;
+    if (i > 0) {
+      const prev = ps[i - 1], row = prev.querySelector(".mi.open");
+      x = parseFloat(prev.style.left) + prev.offsetWidth - 3;
+      y = Math.max(0, parseFloat(prev.style.top) + (row ? row.offsetTop - 3 : 0));
+    }
+    p.style.left = x + "px"; p.style.top = y + "px";
+    right = Math.max(right, x + p.offsetWidth); bottom = Math.max(bottom, y + p.offsetHeight);
+  });
+  stage.style.width = right + 8 + "px"; stage.style.height = bottom + 8 + "px";
+}
+function renderProps() {
+  document.getElementById("tools").innerHTML = "<p class=hint>The Properties panel, top to bottom. Click a row to edit its name and description.</p>";
+  document.getElementById("warn").innerHTML = "";
+  document.getElementById("view").innerHTML = "<div class=pg>" + st.cur.props.map((p, i) => {
+    const o = DATA.props[i], ch = o.title !== p.title || o.info !== p.info || noteOf("props", i);
+    const dot = ch ? "<span class=dot></span>" : "";
+    return p.kind === "heading" ? "<div class='pr h" + (st.sel === "p" + i ? " sel" : "") + "' data-p=" + i + "><span>" + esc(p.title) + dot + "</span></div>"
+      : "<div class='pr" + (st.sel === "p" + i ? " sel" : "") + "' data-p=" + i + "><span>" + esc(p.title) + dot + "</span><span class=inf>" + esc(p.info) + "</span></div>";
+  }).join("") + "</div>";
+}
+function render() {
+  const k = st.tab;
+  document.getElementById("tabs").innerHTML = Object.keys(KINDS).map(t => "<button role=tab type=button data-tab=" + t + " aria-selected=" + (t === k) + ">" + KINDS[t] + "<small>" + (t === "props" ? DATA.props.filter(p => p.kind !== "heading").length : DATA[t].length) + "</small></button>").join("");
+  if (k === "props") renderProps();
+  else if (st.textMode) {
+    document.getElementById("tools").innerHTML = "<button type=button id=apply class=primary>Apply layout</button><button type=button id=cancel>Back to the menu</button><p class=hint>4 spaces per level · <b>Name &gt;</b> submenu · <b>---</b> separator · <b>(Text)</b> heading · a line without [Name] is a new entry</p>";
+    document.getElementById("warn").innerHTML = "";
+    document.getElementById("view").innerHTML = "<textarea class=ol id=ol spellcheck=false></textarea><p class=msg id=olmsg></p>";
+    document.getElementById("ol").value = layoutText(k);
+  } else {
+    document.getElementById("tools").innerHTML =
+      "<span class=chip draggable=true data-make=new>+ " + NEWNAME[k] + "</span><span class=chip draggable=true data-make=sep>+ Separator</span>" +
+      "<span class=chip draggable=true data-make=head>+ Heading</span><span class=chip draggable=true data-make=sub>+ Submenu</span>" +
+      "<button type=button id=astext>Edit layout as text</button>" + (layoutChanged(k) ? "<button type=button id=undolayout>Undo layout changes</button>" : "");
+    renderMenus();
+  }
+  renderInsp(); renderChanges();
+}
+function field(id, lab, val, area) {
+  return "<label for=" + id + ">" + lab + "</label>" + (area ? "<textarea id=" + id + " rows=3>" + esc(val) + "</textarea>" : "<input id=" + id + " value=\"" + esc(val) + "\">");
+}
+function moveButtons(n) {
+  const kindWord = n.t === "sub" ? "submenu" : n.t === "sep" ? "separator" : n.t === "head" ? "heading" : "entry";
+  const del = n.t === "item" ? "Take out of the menu" : n.t === "sub" ? "Delete submenu" : "Delete " + kindWord;
+  return "<div class=row><span class=lbl>Move</span><button type=button data-do=up>Up</button><button type=button data-do=down>Down</button>" +
+    (st.open.length || pathTo(n.id).length ? "<button type=button data-do=outdent>Out of this submenu</button>" : "") + "<button type=button data-do=del>" + del + "</button></div>" +
+    "<div class=row><span class=lbl>Add below</span><button type=button data-do=add-new>" + NEWNAME[st.tab] + "</button><button type=button data-do=add-sep>Separator</button><button type=button data-do=add-head>Heading</button><button type=button data-do=add-sub>Submenu</button></div>";
+}
+function renderInsp() {
+  const k = st.tab, el = document.getElementById("insp");
+  if (k === "props") {
+    if (!st.sel) { el.innerHTML = "<div class=card><h2>Properties</h2><p class=meta>Click a row to edit it.</p></div>"; return; }
+    const i = +st.sel.slice(1), p = st.cur.props[i];
+    el.innerHTML = "<div class=card><h2>" + esc(p.title) + "</h2><p class=meta>" + (p.kind === "heading" ? "Section heading" : "Property · " + esc(p.kind)) + "</p>" +
+      field("f-title", "Name", p.title) + field("f-info", "Description (shown at the bottom of the Properties panel)", p.info, true) + field("f-note", "Note to Claude", st.notes["props:" + i] || "", true) + "</div>";
+    return;
+  }
+  if (st.textMode) { el.innerHTML = "<div class=card><h2>Layout as text</h2><p class=meta>Apply to see it as menus again.</p></div>"; return; }
+  const loc = st.sel && locate(st.menus[k], st.sel);
+  if (!loc) {
+    st.sel = null;
+    el.innerHTML = "<div class=card><h2>" + KINDS[k] + "</h2><p class=meta>Click a submenu to open it, and an entry to see its texts. Drag to move; the dashed chips add new ones.</p>" +
+      "<div class=row><span class=lbl>Add at the end of the top menu</span><button type=button data-do=add-new>" + NEWNAME[k] + "</button><button type=button data-do=add-sep>Separator</button><button type=button data-do=add-head>Heading</button><button type=button data-do=add-sub>Submenu</button></div></div>";
+    return;
+  }
+  const n = loc.node, where = pathTo(n.id).map(id => locate(st.menus[k], id).node.name).join(" › ") || "top menu";
+  if (n.t === "sep") { el.innerHTML = "<div class=card><h2>Separator</h2><p class=meta>In " + esc(where) + "</p>" + moveButtons(n) + "</div>"; return; }
+  if (n.t === "head") { el.innerHTML = "<div class=card><h2>Heading</h2><p class=meta>A greyed line that cannot be chosen · in " + esc(where) + "</p>" + field("f-head", "Text", n.text) + moveButtons(n) + "</div>"; return; }
+  if (n.t === "sub") { el.innerHTML = "<div class=card><h2>" + esc(n.name) + "</h2><p class=meta>Submenu · " + n.items.length + " entries · in " + esc(where) + "</p>" + field("f-sub", "Name", n.name) + moveButtons(n) +
+    "<div class=row><span class=lbl>Add inside, at the end</span><button type=button data-do=in-new>" + NEWNAME[k] + "</button><button type=button data-do=in-sep>Separator</button><button type=button data-do=in-head>Heading</button><button type=button data-do=in-sub>Submenu</button></div>" +
+    field("f-note", "Note to Claude", st.notes[k + ":" + n.id] || "", true) + "</div>"; return; }
+  if (n.t === "new") { el.innerHTML = "<div class=card><h2>" + esc(n.label) + "</h2><p class=meta>New entry · in " + esc(where) + "</p>" + field("f-newlabel", "Menu name", n.label) + field("f-newnote", "What it should do, and its parameters", n.note || "", true) + moveButtons(n) + "</div>"; return; }
+  const x = byFn(k)[n.fn], o = origFn(k)[n.fn];
+  const what = k === "expressions" ? "Expression name (as typed: ends with ( or $( )" : k === "conditions" ? "Event editor text (%o = object name, %0 %1 … = parameters)" : "Event editor text (%0 %1 … = parameters)";
+  el.innerHTML = "<div class=card><h2>" + esc(x.label) + "</h2><p class=meta>[" + esc(x.fn) + "] · in " + esc(where) + (k === "expressions" ? " · returns " + esc(x.ret) : "") + (x.trigger ? " · trigger" : "") + "</p>" +
+    "<div class=prev><b>" + (k === "expressions" ? "In the expression editor" : "In the event editor") + "</b><span id=pv>" + sentence(k, x) + "</span></div>" +
+    field("f-label", "Menu name", x.label) + field("f-title", what, x.title) +
+    x.params.map((p, i) => field("f-p" + i, "Parameter " + (i + 1) + " prompt <span class=ptype>(" + esc(p[0]) + ")</span>", p[1])).join("") +
+    (textChanged(k, x) ? "<p class=meta style='margin-top:10px'>Was: " + esc(o.label) + " · " + esc(plain(k, o)) + "</p><div class=row><button type=button data-do=revert>Undo text changes</button></div>" : "") +
+    field("f-note", "Note to Claude", st.notes[k + ":" + x.fn] || "", true) + moveButtons(n) + "</div>";
+}
+function changesText() {
+  const out = [];
+  for (const k of ["actions", "conditions", "expressions"]) {
+    const o = origFn(k);
+    for (const x of st.cur[k]) {
+      if (RETIRED[k].has(x.fn)) continue;
+      const a = o[x.fn], lines = [];
+      if (a.label !== x.label) lines.push("  menu name: \"" + a.label + "\" -> \"" + x.label + "\"");
+      if (a.title !== x.title) lines.push("  " + (k === "expressions" ? "expression name" : "event text") + ": \"" + a.title + "\" -> \"" + x.title + "\"");
+      x.params.forEach((p, i) => { if (a.params[i][1] !== p[1]) lines.push("  parameter " + (i + 1) + ": \"" + a.params[i][1] + "\" -> \"" + p[1] + "\""); });
+      const n = noteOf(k, x.fn); if (n) lines.push("  note: " + n.replace(/\n/g, "\n        "));
+      if (lines.length) out.push(k.slice(0, -1) + " [" + x.fn + "]\n" + lines.join("\n"));
+    }
+    if (layoutChanged(k)) {
+      const extra = [];
+      const walk = l => l.forEach(n => {
+        if (n.t === "new") extra.push("  new \"" + n.label + "\"" + (n.note ? ": " + n.note.replace(/\n/g, " ") : ""));
+        if (n.t === "sub") { const nn = noteOf(k, n.id); if (nn) extra.push("  submenu \"" + n.name + "\" note: " + nn.replace(/\n/g, " ")); walk(n.items); }
+      });
+      walk(st.menus[k]);
+      out.push(KINDS[k] + " menu layout (new):\n" + layoutText(k) + (st.hidden[k].length ? "\nNot in the menu: " + st.hidden[k].join(", ") : "") + (extra.length ? "\n" + extra.join("\n") : ""));
+    }
+  }
+  st.cur.props.forEach((p, i) => {
+    const o = DATA.props[i], lines = [];
+    if (o.title !== p.title) lines.push("  name: \"" + o.title + "\" -> \"" + p.title + "\"");
+    if (o.info !== p.info) lines.push("  description: \"" + p.info + "\"");
+    const n = noteOf("props", i); if (n) lines.push("  note: " + n);
+    if (lines.length) out.push("property \"" + o.title + "\"\n" + lines.join("\n"));
+  });
+  if (st.general.trim()) out.push("General notes:\n" + st.general.trim());
+  return out;
+}
+function renderChanges() {
+  const c = changesText();
+  document.getElementById("count").textContent = c.length;
+  document.getElementById("changes").textContent = c.length ? "Directional pathfinder menu changes\n\n" + c.join("\n\n") : "No changes yet.";
+}
+
+// ---- editing the tree
+function make(t) {
+  if (t === "sep") return { id: nid(), t: "sep" };
+  if (t === "head") return { id: nid(), t: "head", text: "Heading" };
+  if (t === "sub") return { id: nid(), t: "sub", name: "New submenu", items: [] };
+  return { id: nid(), t: "new", label: NEWNAME[st.tab], note: "" };
+}
+function detach(n) {   // out of the tree; existing actions inside a deleted submenu go to "not in the menu"
+  const loc = locate(st.menus[st.tab], n.id); if (loc) loc.list.splice(loc.i, 1);
+}
+function takeOut(n) { detach(n); for (const fn of fnsIn(n)) if (!st.hidden[st.tab].includes(fn)) st.hidden[st.tab].push(fn); }
+function insertAt(node, targetId, pos, listId) {
+  const k = st.tab;
+  if (targetId) {
+    const t = locate(st.menus[k], targetId); if (!t) return false;
+    if (pos === "in") { t.node.items.push(node); return true; }
+    t.list.splice(t.i + (pos === "after" ? 1 : 0), 0, node); return true;
+  }
+  if (listId === "root") { st.menus[k].push(node); return true; }
+  const s = locate(st.menus[k], listId); if (!s) return false;
+  s.node.items.push(node); return true;
+}
+function select(id) {
+  st.sel = id;
+  const p = pathTo(id); st.open = p.slice();
+  const loc = locate(st.menus[st.tab], id);
+  if (loc && loc.node.t === "sub") st.open.push(id);
+}
+function act(what) {
+  const k = st.tab, loc = st.sel && locate(st.menus[k], st.sel), n = loc && loc.node;
+  if (what.startsWith("add-")) {
+    const nn = make(what.slice(4));
+    if (loc) loc.list.splice(loc.i + 1, 0, nn); else st.menus[k].push(nn);
+    select(nn.id);
+  } else if (what.startsWith("in-") && n && n.t === "sub") { const nn = make(what.slice(3)); n.items.push(nn); select(nn.id); }
+  else if (!n) return;
+  else if (what === "up" && loc.i > 0) { loc.list.splice(loc.i, 1); loc.list.splice(loc.i - 1, 0, n); }
+  else if (what === "down" && loc.i < loc.list.length - 1) { loc.list.splice(loc.i, 1); loc.list.splice(loc.i + 1, 0, n); }
+  else if (what === "outdent" && loc.parent) { const p = locate(st.menus[k], loc.parent.id); loc.list.splice(loc.i, 1); p.list.splice(p.i + 1, 0, n); select(n.id); }
+  else if (what === "del") { takeOut(n); st.sel = null; }
+  else if (what === "revert") { const i = st.cur[k].findIndex(x => x.fn === n.fn); st.cur[k][i] = clone(origFn(k)[n.fn]); }
+  save(); render();
+}
+
+// ---- drag and drop
+let drag = null, hoverTimer = null, hoverId = null;
+const clearMarks = () => document.querySelectorAll(".db,.da,.di,.dz").forEach(e => e.classList.remove("db", "da", "di", "dz"));
+const view = document.getElementById("view");
+document.addEventListener("dragstart", e => {
+  const chip = e.target.closest && e.target.closest("[data-make]"), row = e.target.closest && e.target.closest(".mi[data-id]"), hid = e.target.closest && e.target.closest("[data-hidden]");
+  if (chip) drag = { make: chip.dataset.make };
+  else if (row) { drag = { id: row.dataset.id }; row.classList.add("drag"); }
+  else if (hid) drag = { fn: hid.dataset.hidden };
+  else return;
+  e.dataTransfer.effectAllowed = "move"; try { e.dataTransfer.setData("text/plain", "dirpath"); } catch (err) {}
+});
+document.addEventListener("dragend", () => { drag = null; clearMarks(); clearTimeout(hoverTimer); hoverId = null; document.querySelectorAll(".drag").forEach(e => e.classList.remove("drag")); });
+function dropSpot(e) {
+  const row = e.target.closest(".mi[data-id]"), panel = e.target.closest(".fm");
+  if (row) {
+    const r = row.getBoundingClientRect(), f = (e.clientY - r.top) / r.height, isSub = row.classList.contains("sub");
+    const pos = isSub && f > .25 && f < .75 ? "in" : f < .5 ? "before" : "after";
+    return { row, id: row.dataset.id, pos };
+  }
+  if (panel) return { panel, list: panel.dataset.list };
+  return null;
+}
+view.addEventListener("dragover", e => {
+  if (!drag) return;
+  const s = dropSpot(e); if (!s) return;
+  if (s.id && drag.id && (s.id === drag.id || contains(locate(st.menus[st.tab], drag.id).node, s.id))) return;
+  e.preventDefault(); clearMarks();
+  if (s.row) {
+    s.row.classList.add(s.pos === "in" ? "di" : s.pos === "before" ? "db" : "da");
+    if (s.pos === "in" && hoverId !== s.id) {   // hold over a submenu: it opens
+      hoverId = s.id; clearTimeout(hoverTimer);
+      hoverTimer = setTimeout(() => { const lv = +s.row.dataset.level; st.open = st.open.slice(0, lv).concat(s.id); renderMenus(); }, 550);
+    } else if (s.pos !== "in") { hoverId = null; clearTimeout(hoverTimer); }
+  } else s.panel.classList.add("dz");
+});
+view.addEventListener("dragleave", e => { if (!view.contains(e.relatedTarget)) clearMarks(); });
+view.addEventListener("drop", e => {
+  if (!drag) return;
+  e.preventDefault(); clearTimeout(hoverTimer);
+  const s = dropSpot(e), k = st.tab; if (!s) return;
+  let node;
+  if (s.list === "hidden") {   // taken out of the menu
+    if (drag.id) { takeOut(locate(st.menus[k], drag.id).node); if (st.sel === drag.id) st.sel = null; }
+  } else {
+    if (drag.make) node = make(drag.make);
+    else if (drag.fn) { node = { id: nid(), t: "item", fn: drag.fn }; st.hidden[k] = st.hidden[k].filter(f => f !== drag.fn); }
+    else { node = locate(st.menus[k], drag.id).node; if (s.id && contains(node, s.id)) return; detach(node); }
+    if (!insertAt(node, s.id, s.pos, s.list)) st.menus[k].push(node);
+    select(node.id);
+  }
+  drag = null; save(); render();
+});
+
+// ---- other events
+document.getElementById("tabs").addEventListener("click", e => { const b = e.target.closest("[data-tab]"); if (!b) return; st.tab = b.dataset.tab; st.sel = null; st.open = []; st.textMode = false; save(); render(); });
+view.addEventListener("click", e => {
+  const p = e.target.closest("[data-p]"); if (p) { st.sel = "p" + p.dataset.p; save(); render(); return; }
+  const row = e.target.closest(".mi[data-id]"); if (!row) return;
+  const id = row.dataset.id, lv = +row.dataset.level, loc = locate(st.menus[st.tab], id);
+  if (loc.node.t === "sub" && st.open[lv] === id && st.sel === id) { st.open = st.open.slice(0, lv); }   // click an open submenu again: it closes
+  else { st.open = st.open.slice(0, lv); if (loc.node.t === "sub") st.open.push(id); }
+  st.sel = id; save(); render();
+});
+view.addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target.closest(".mi[data-id],[data-p]")) { e.preventDefault(); e.target.click(); } });
+document.getElementById("tools").addEventListener("click", e => {
+  const id = e.target.closest("button")?.id, k = st.tab;
+  if (id === "astext") { st.textMode = true; render(); }
+  else if (id === "cancel") { st.textMode = false; render(); }
+  else if (id === "undolayout") { st.menus[k] = fromSpec(DATA.menus[k]); st.hidden[k] = ORIG.hidden[k].slice(); st.sel = null; st.open = []; save(); render(); }
+  else if (id === "apply") {
+    const msg = document.getElementById("olmsg");
+    try {
+      const r = parseText(document.getElementById("ol").value, k), it = byFn(k);
+      for (const [fn, lab] of r.renames) it[fn].label = lab;
+      st.menus[k] = r.menu; st.hidden[k] = r.missing; st.sel = null; st.open = []; st.textMode = false; save(); render();
+    } catch (err) { msg.textContent = err.message; msg.className = "msg err"; }
+  }
+});
+document.getElementById("insp").addEventListener("click", e => { const b = e.target.closest("[data-do]"); if (b) act(b.dataset.do); });
+document.getElementById("insp").addEventListener("input", e => {
+  const k = st.tab, id = e.target.id, v = e.target.value;
+  if (k === "props") { const i = +st.sel.slice(1), p = st.cur.props[i]; if (id === "f-title") p.title = v; else if (id === "f-info") p.info = v; else st.notes["props:" + i] = v; save(); renderProps(); renderChanges(); return; }
+  const n = locate(st.menus[k], st.sel).node;
+  if (n.t === "head") n.text = v;
+  else if (n.t === "sub") { if (id === "f-sub") n.name = v; else st.notes[k + ":" + n.id] = v; }
+  else if (n.t === "new") { if (id === "f-newlabel") n.label = v; else n.note = v; }
+  else {
+    const x = byFn(k)[n.fn];
+    if (id === "f-label") x.label = v; else if (id === "f-title") x.title = v; else if (id === "f-note") st.notes[k + ":" + x.fn] = v;
+    else if (id.startsWith("f-p")) x.params[+id.slice(3)][1] = v;
+    const pv = document.getElementById("pv"); if (pv) pv.innerHTML = sentence(k, x);
+  }
+  save(); renderMenus(); renderChanges();
+});
+const gen = document.getElementById("general"); gen.value = st.general;
+gen.addEventListener("input", () => { st.general = gen.value; save(); renderChanges(); });
+let armed = null;
+document.getElementById("reset").addEventListener("click", e => {
+  const b = e.currentTarget;
+  if (!armed) { b.textContent = "Click again to reset"; armed = setTimeout(() => { b.textContent = "Reset all"; armed = null; }, 3000); return; }
+  clearTimeout(armed); armed = null; b.textContent = "Reset all";
+  const tab = st.tab; st = fresh(); st.tab = tab; gen.value = ""; save(); render();
+});
+document.getElementById("copy").addEventListener("click", async () => {
+  const text = document.getElementById("changes").textContent, m = document.getElementById("copymsg");
+  try { await navigator.clipboard.writeText(text); m.textContent = "Copied. Paste it in the chat."; m.className = "msg"; }
+  catch (err) {
+    const r = document.createRange(); r.selectNodeContents(document.getElementById("changes")); const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    m.textContent = "Copying was blocked here: the text is selected, press Ctrl+C (Cmd+C on a Mac)."; m.className = "msg err";
+  }
+});
+const ro = new ResizeObserver(() => place()); ro.observe(view);
+if (document.fonts) document.fonts.ready.then(place);
+render();
+}
+</script>
+</body>
+</html>

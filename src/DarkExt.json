@@ -5,8 +5,8 @@
 	],
 	"UK English": {
 		"About": {
-			"Name": "Flow Field Pathfinding",
-			"Author": "Flow Field Pathfinding",
+			"Name": "Directional pathfinder",
+			"Author": "Directional pathfinder",
 			"Comment": "Top-down pathfinding for many objects at once. Add your walls, then ask which direction an object should move to reach another object. Everything heading for the same spot shares one calculation, so it stays fast with many instances.",
 			"Copyright": "Copyright \u00a9 2026",
 			"Help": "Help/Example.chm",

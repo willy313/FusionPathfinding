@@ -2,7 +2,7 @@ name: Build MFX
 
 # Builds the extension on GitHub's Windows runners. No local install needed.
 # Run: push to the repo, or Actions tab -> "Build MFX" -> Run workflow.
-# Download: open the finished run -> Artifacts -> FlowFieldPathfinding.
+# Download: open the finished run -> Artifacts -> DirectionalPathfinder.
 
 on:
   push:
@@ -73,7 +73,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path out | Out-Null
           Get-ChildItem -Path "sdk\MFX" -Recurse -Filter "*.mfx" | ForEach-Object {
             $rel = $_.FullName.Substring((Resolve-Path "sdk\MFX").Path.Length + 1)
-            $dest = Join-Path "out" ($rel -replace 'DarkEdif Template\.mfx$', 'FlowFieldPathfinding.mfx')
+            $dest = Join-Path "out" ($rel -replace 'DarkEdif Template\.mfx$', 'DirectionalPathfinder.mfx')
             New-Item -ItemType Directory -Force -Path (Split-Path $dest) | Out-Null
             Copy-Item $_.FullName $dest
           }
@@ -85,5 +85,5 @@ jobs:
       - name: Upload
         uses: actions/upload-artifact@v4
         with:
-          name: FlowFieldPathfinding
+          name: DirectionalPathfinder
           path: out/

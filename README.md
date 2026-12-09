@@ -1,21 +1,21 @@
-# Flow Field Pathfinding for Clickteam Fusion
+# Directional pathfinder for Clickteam Fusion
 NOTE: This is an AI coded extension. Made with Claude.
 
 Top-down pathfinding for many objects at once. You add your walls, then ask **which direction an object should move to reach another object**. Everything heading for the same spot shares one calculation, so it stays fast with many instances. The answer is a smooth direction, not a jump between a few fixed angles.
 
 ## Get the extension
-Actions tab -> latest "Build MFX" run -> Artifacts -> `FlowFieldPathfinding`. `INSTALL.txt` inside says where the two `.mfx` files go (close Fusion first).
+Actions tab -> latest "Build MFX" run -> Artifacts -> `DirectionalPathfinder`. `INSTALL.txt` inside says where the two `.mfx` files go (close Fusion first).
 
 ## Quick start (Ball and other built-in movements)
-Add one **Flow Field Pathfinding** object to the frame, then:
+Add one **Directional pathfinder** object to the frame, then:
 
 ```
 * Start of Frame
-    Flow Field Pathfinding : Add Fusion obstacles to the grid (all layers)
-    Flow Field Pathfinding : Add Wall as obstacles            <- only for walls that are active objects
+    Directional pathfinder : Add Fusion obstacles to the grid (all layers)
+    Directional pathfinder : Add Wall as obstacles            <- only for walls that are active objects
 
 * Always
-    Enemy : Set direction to Direction("Flow Field Pathfinding", Fixed("Enemy"), Fixed("Player"), 32)
+    Enemy : Set direction to Direction("Directional pathfinder", Fixed("Enemy"), Fixed("Player"), 32)
 ```
 
 That is all. The extension reads each enemy's position and size by itself, so there is no padding to type in and no target ID. Put each moving object's **hotspot at its centre**.
@@ -95,9 +95,9 @@ The images are snapshots: call the action again to refresh it. Very large frames
 
 ## Troubleshooting
 Show these in a String or Counter object for the object you are testing:
-- `HasPath("Flow Field Pathfinding", Fixed("Enemy"), Fixed("Player"))`: 0 means the extension sees no route (walls, or a gap too narrow for the object).
-- `BlockedCells("Flow Field Pathfinding")`: roughly the number of cells your walls cover. Far too many or too few points at the obstacle import.
-- `IsBlocked("Flow Field Pathfinding", X("Enemy"), Y("Enemy"))`: 1 means the enemy's hotspot is inside an obstacle.
+- `HasPath("Directional pathfinder", Fixed("Enemy"), Fixed("Player"))`: 0 means the extension sees no route (walls, or a gap too narrow for the object).
+- `BlockedCells("Directional pathfinder")`: roughly the number of cells your walls cover. Far too many or too few points at the obstacle import.
+- `IsBlocked("Directional pathfinder", X("Enemy"), Y("Enemy"))`: 1 means the enemy's hotspot is inside an obstacle.
 - Enemy still touches walls: save a boundary image for it (see Debug images) and check that the cyan circle covers the whole body. If not, the hotspot is probably off-centre or the image size does not match the object. Use `DirectionAt` with a larger radius for a bigger margin.
 
 ## For developers
