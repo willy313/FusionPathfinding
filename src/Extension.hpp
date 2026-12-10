@@ -2,6 +2,37 @@
 #include "DarkEdif.hpp"
 #include "FlowField.hpp" // must be here, not only in Common.hpp: DarkEdif library files include Extension.hpp directly
 
+#ifdef _WIN32
+// The instances of an object (or of every object in a qualifier) that the event's actions apply to: the ones its
+// conditions picked, or all of them if no condition picked that object. Used instead of DarkEdif's
+// ObjectIterator(..., Selection::Implicit), which after the last picked instance goes on along the chain of all
+// instances, so every instance created after it would count as picked too.
+inline std::vector<RunObject*> PickedInstances(RunHeader* rh, short objectList)
+{
+	std::vector<RunObject*> out;
+	if (objectList == -1)
+		return out;
+	for (objInfoList* const type : DarkEdif::QualifierOIListIterator(rh, objectList, DarkEdif::Selection::All))
+	{
+		if (!type)
+			continue;
+		const bool picked = type->get_EventCount() == rh->GetRH2EventCount();
+		short n = picked ? type->get_ListSelected() : type->get_Object();
+		for (int guard = 0; n >= 0 && guard < 1000000; ++guard)
+		{
+			RunObject* const obj = rh->GetObjectListOblOffsetByIndex((std::size_t)n);
+			HeaderObject* const ho = obj ? obj->get_rHo() : nullptr;
+			if (!ho)
+				break;
+			if ((ho->get_Flags() & HeaderObjectFlags::Destroyed) == HeaderObjectFlags::None)
+				out.push_back(obj);
+			n = picked ? ho->get_NextSelected() : ho->get_NumNext();
+		}
+	}
+	return out;
+}
+#endif
+
 class Extension final
 {
 public:

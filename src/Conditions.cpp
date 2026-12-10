@@ -21,7 +21,7 @@ static bool ConditionIsNegated(const Edif::Runtime& runtime)
 // The first selected instance of an object (an object parameter reaches a condition as an object-list number).
 static HeaderObject* FirstSelected(RunHeader* rh, int objectList)
 {
-	for (auto p : DarkEdif::ObjectIterator(rh, (short)objectList, DarkEdif::Selection::Implicit))
+	for (auto p : PickedInstances(rh, (short)objectList))
 		if (p && p->get_rHo())
 			return p->get_rHo();
 	return nullptr;
@@ -44,7 +44,7 @@ bool Extension::EvaluateObjects(int objectListA, int objectListB, int distance, 
 	const int fixedB = target->GetFixedValue();
 
 	bool seen = false;
-	for (auto pA : DarkEdif::ObjectIterator(rhPtr, (short)objectListA, DarkEdif::Selection::Implicit))
+	for (auto pA : PickedInstances(rhPtr, (short)objectListA))
 	{
 		HeaderObject* const ho = pA ? pA->get_rHo() : nullptr;
 		if (!ho)
@@ -76,7 +76,7 @@ template<class Test> bool Extension::PickObjects(int objectList, Test passes)
 	const bool negated = ConditionIsNegated(Runtime);
 	// The instances to keep, per object type (a qualifier such as "Group.Enemies" holds several types)
 	PickedList kept;
-	for (auto pObj : DarkEdif::ObjectIterator(rhPtr, (short)objectList, DarkEdif::Selection::Implicit))
+	for (auto pObj : PickedInstances(rhPtr, (short)objectList))
 	{
 		HeaderObject* const ho = pObj ? pObj->get_rHo() : nullptr;
 		if (!ho)
@@ -225,7 +225,7 @@ bool Extension::ObjectCanSeeObject(int objectListA, int objectListB, int distanc
 #ifdef _WIN32
 	struct Seen { HeaderObject* ho; float x, y; bool seen; };
 	std::vector<Seen> others;
-	for (auto pB : DarkEdif::ObjectIterator(rhPtr, (short)objectListB, DarkEdif::Selection::Implicit))
+	for (auto pB : PickedInstances(rhPtr, (short)objectListB))
 		if (HeaderObject* const ho = pB ? pB->get_rHo() : nullptr)
 			others.push_back({ ho, (float)ho->get_X(), (float)ho->get_Y(), false });
 	const float maxD2 = distance > 0 ? (float)distance * (float)distance : -1.f;

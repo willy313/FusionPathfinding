@@ -4,7 +4,7 @@
 // a C++ exception is written to the log instead of taking Fusion down. See Logger.hpp.
 //
 // Actions that take an object run once for the whole action, not once per instance: Fusion would otherwise repeat
-// them for every picked instance. They walk the picked instances themselves (Selection::Implicit), or only record
+// them for every picked instance. They walk the picked instances themselves (PickedInstances in Extension.hpp), or only record
 // the object type when that is all they need.
 
 // Layers as the user counts them in Fusion (1 = first layer, -1 = all) -> Fusion's own number (0 = first, -1 = all).
@@ -92,7 +92,7 @@ void Extension::ApplyObjectObstacles(bool add)
 		FlowLog::Warn("ObjectObstaclesNone", "%s obstacles: the object has no instances at the moment, nothing to do", add ? "Add" : "Remove");
 		return;
 	}
-	for (auto pObj : DarkEdif::ObjectIterator(rhPtr, oil, DarkEdif::Selection::Implicit))
+	for (auto pObj : PickedInstances(rhPtr, oil))
 	{
 		HeaderObject* const ho = pObj ? pObj->get_rHo() : nullptr;
 		if (!ho)
@@ -279,7 +279,7 @@ void Extension::ApplyObjectAreas(bool add, int padding)
 		FlowLog::Warn("ObjectAreasNone", "%s areas to avoid: the object has no instances at the moment, nothing to do", add ? "Add" : "Remove");
 		return;
 	}
-	for (auto pObj : DarkEdif::ObjectIterator(rhPtr, oil, DarkEdif::Selection::Implicit))
+	for (auto pObj : PickedInstances(rhPtr, oil))
 	{
 		HeaderObject* const ho = pObj ? pObj->get_rHo() : nullptr;
 		if (!ho)
@@ -455,7 +455,7 @@ void Extension::MakeObjectsFlee(RunObject*, RunObject*, int safeDistance, float 
 	const short threatList = Runtime.GetOIListIndexFromObjectParam(1);
 	std::vector<FlowPath::Target> threats;
 	if (threatList != -1)
-		for (auto pObj : DarkEdif::ObjectIterator(rhPtr, threatList, DarkEdif::Selection::Implicit))
+		for (auto pObj : PickedInstances(rhPtr, threatList))
 			if (HeaderObject* const ho = pObj ? pObj->get_rHo() : nullptr)
 			{
 				FlowPath::Target t;
@@ -469,7 +469,7 @@ void Extension::MakeObjectsFlee(RunObject*, RunObject*, int safeDistance, float 
 	}
 	if (safeDistance < 0)
 		FlowLog::Warn("FleeSafeDistance", "Make object flee: safe distance %d is negative, 0 (as far away as possible) is used", safeDistance);
-	for (auto pObj : DarkEdif::ObjectIterator(rhPtr, oil, DarkEdif::Selection::Implicit))
+	for (auto pObj : PickedInstances(rhPtr, oil))
 	{
 		HeaderObject* const ho = pObj ? pObj->get_rHo() : nullptr;
 		if (!ho)
@@ -520,7 +520,7 @@ void Extension::StopObjectsFleeing(RunObject*)
 	const short oil = Runtime.GetOIListIndexFromObjectParam(0);
 	if (oil == -1)
 		return;
-	for (auto pObj : DarkEdif::ObjectIterator(rhPtr, oil, DarkEdif::Selection::Implicit))
+	for (auto pObj : PickedInstances(rhPtr, oil))
 	{
 		HeaderObject* const ho = pObj ? pObj->get_rHo() : nullptr;
 		if (ho)
