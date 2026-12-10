@@ -108,6 +108,8 @@ The drawing is made when Fusion draws the extension object, so objects drawn in 
 | **There is a line of sight between two positions** (Line of sight) | No obstacle on the straight line between them. Checked on the map's cells, so it is as fine as the cell size; the line is infinitely thin, so it sees through gaps too narrow to walk through. Positions outside the map are never in sight |
 | **On warning** (Pathfinder debug) | Triggered once for every warning the extension gives (see Troubleshooting), at the start of the next frame. `LastWarning$` gives its text, e.g. to show it in a String object while you test |
 
+**Don't use the conditions that pick objects in an event with OR.** In an OR event, Fusion works out the picked instances again from its own records, and it ignores the instances an extension picks, so the actions apply to every instance. If one condition already covers the case, use it on its own: "has reached its fleeing destination" is only true for instances that are not fleeing, so **NOT Object is fleeing → Stop** stops both. Otherwise use two events with the same actions. The extension gives a warning when a condition that picks objects is used in an event with OR.
+
 A chasing enemy without flags or an Always event:
 
 ```
@@ -214,6 +216,7 @@ Show these in a String or Counter object for the object you are testing:
 - `HasPath("Directional pathfinder", Fixed("Enemy"), Fixed("Player"))`: 0 means the extension sees no route (walls, or a gap too narrow for the object).
 - `ObstacleCells("Directional pathfinder")`: roughly the number of cells your walls cover. Far too many or too few points at the obstacle import.
 - `IsObstacle("Directional pathfinder", X("Enemy"), Y("Enemy"))`: 1 means the enemy's hotspot is inside an obstacle.
+- Actions apply to every instance instead of the picked ones: the event probably uses OR (see Conditions); split it into separate events.
 - Enemy still touches walls: show its outline on screen (see Debug drawing) and check that its circle (cyan for the first object type shown) covers the whole body. If not, the hotspot is probably off-centre or the image size does not match the object. Use `DirectionAt` with a larger radius for a bigger margin.
 
 ## For developers

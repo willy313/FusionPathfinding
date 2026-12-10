@@ -62,6 +62,11 @@ bool Extension::SetPicked(const PickedList& kept)
 {
 	bool any = false;
 #ifdef _WIN32
+	// In an event with OR, Fusion rebuilds the picked instances from its own records when the event goes on, and the
+	// instances picked here are not in them: the actions would apply to every instance. Nothing here can fix that.
+	if (rhPtr->get_EventGroup() && (rhPtr->GetEVGFlags() & EventGroupFlags::OrInGroup) != EventGroupFlags::None)
+		FlowLog::Warn("PickInOr", "A condition that picks objects is used in an event with OR: Fusion then applies "
+			"the actions to every instance. Use separate events instead of OR");
 	// Fusion's list of picked instances: the type points at the first, each instance at the next.
 	for (const auto& k : kept)
 	{
