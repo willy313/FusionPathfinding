@@ -379,11 +379,23 @@ namespace FlowPath
 		bool Clear() const { return reachable && !targetBlocked; }
 	};
 
-	// Nearest usable cell (free for this size, and connected to the destination) within a few cells of (cx, cy).
+	// Nearest usable cell (free for this size, and connected to the destination) within a few cells of (cx, cy), that
+	// a straight line from there reaches without crossing an obstacle (or slipping between two that touch at a corner).
+	// Without that, the nearest usable cell can be on the other side of a wall: a large object pressed against a wall
+	// stands in cells too close to it for its size, and an object beyond the reach of a field that goes round a crowd
+	// stands in cells that field does not cover. Heading for such a cell walks the object through the wall. A position
+	// inside an obstacle itself is let out the shortest way, whatever is around.
 	inline bool NearestUsableCell(const Map& m, const Field& f, int& cx, int& cy)
 	{
 		const int maxRing = 3 + (int)std::ceil(2.f * f.radius / m.cellSize);
-		return NearestCell(m, cx, cy, maxRing, [&f](int i) { return f.Usable(i); });
+		const int sx = (std::min)((std::max)(cx, 0), m.width - 1), sy = (std::min)((std::max)(cy, 0), m.height - 1);
+		if (m.obstacle[(std::size_t)m.Index(sx, sy)])
+			return NearestCell(m, cx, cy, maxRing, [&f](int i) { return f.Usable(i); });
+		const float x0 = m.CenterX(sx), y0 = m.CenterY(sy);
+		const auto wall = [&m](int i) { return m.obstacle[(std::size_t)i] != 0; };
+		return NearestCell(m, cx, cy, maxRing, [&](int i) {
+			return f.Usable(i) && LineIsClear(m, x0, y0, m.CenterX(i % m.width), m.CenterY(i / m.width), wall);
+		});
 	}
 
 	// Where a mover finally heads once it is close: the exact destination, or (when the destination is not usable for

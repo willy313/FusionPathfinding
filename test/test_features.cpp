@@ -587,6 +587,51 @@ int main()
 				on.otherSide, on.farthest, off.otherSide, off.farthest);
 			CHECK(on.otherSide >= 30 && on.otherSide >= off.otherSide + 20, msg);
 		}
+
+		// The same level with large enemies made in the room on the right (another video of the same user): they leave
+		// it at the top left and crowd past the end of the cave's roof. Pressed against the wall there, they stand in
+		// cells too close to it for their size, and were sent to the nearest cell they could use, which can be inside
+		// the cave, on the other side of the wall; with no collisions in the game they walked straight through it.
+		// Here walls do not stop them either; none may step into one, with small cells and with large ones.
+		for (const Vec2 sizes : { Vec2{ 8.f, 28.f }, Vec2{ 16.f, 24.f } })
+		{
+			const int k = (int)(32.f / sizes.x);
+			System s; s.ResizeMap(40 * k, 23 * k, sizes.x, 0.f, 0.f);
+			for (int y = 0; y < 23; ++y) for (int x = 0; x < 40; ++x) if (cave[y][x] == '#') Wall(s.map, x * k, y * k, x * k + k - 1, y * k + k - 1);
+			const float tx = 513.f, ty = 448.f, rad = sizes.y;
+			const int N = 300;
+			std::vector<Vec2> u;
+			std::vector<char> inWall((std::size_t)N, 0);
+			int entries = 0;
+			for (int step = 0; step < 1000; ++step)
+			{
+				if ((int)u.size() < N) { const int i = (int)u.size(); u.push_back({ 818.f + (float)((i * 7) % 11 - 5), 330.f + (float)((i * 5) % 9 - 4) }); }
+				const int n = (int)u.size();
+				s.Update();
+				s.crowd.Clear();
+				for (int i = 0; i < n; ++i) { Agent a; a.id = i + 1; a.x = u[i].x; a.y = u[i].y; a.r = 5.f; a.rMin = 5.f; a.pathR = rad; s.crowd.Add(a); }
+				s.crowd.Rebuild();
+				s.UpdateSpacing();
+				const std::vector<char> all = s.CrowdReached(tx, ty, 99, 64.f);
+				for (int i = 0; i < n; ++i)
+				{
+					if (all[(std::size_t)(s.crowd.Find(i + 1) - s.crowd.agents.data())]) continue;
+					Sample m = s.Query(u[i].x, u[i].y, tx, ty, rad, 99);
+					if (!m.Clear()) continue;
+					ApplyCrowd(s.map, rad, u[i].x, u[i].y, m, s.crowd.Separation(*s.crowd.Find(i + 1)));
+					const float a = std::round(VecToFusionAngle(m.vec) / 11.25f) * 11.25f * 3.14159265f / 180.f;
+					u[i] = { u[i].x + std::cos(a) * 2.f, u[i].y - std::sin(a) * 2.f };
+					const int bx = (int)std::floor(u[i].x / 32.f), by = (int)std::floor(u[i].y / 32.f);
+					const bool in = bx >= 0 && by >= 0 && bx < 40 && by < 23 && cave[by][bx] == '#';
+					entries += in && !inWall[(std::size_t)i];
+					inWall[(std::size_t)i] = in;
+				}
+			}
+			char msg[200];
+			std::snprintf(msg, sizeof msg, "300 large enemies (path radius %.0f px, cells of %.0f px) crowding along a wall, nothing stopping them: none walks into it (%d did)",
+				rad, sizes.x, entries);
+			CHECK(entries == 0, msg);
+		}
 	}
 
 	// Personal space that gives way: objects standing pressed together squeeze (here down to their minimum), one that
