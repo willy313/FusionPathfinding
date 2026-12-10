@@ -1407,7 +1407,7 @@
 			},
 			{
 				"Title": "Limit path calculations (cells per frame, 0 = no limit)",
-				"Info": "Spreads path calculations over several frames so the game doesn't stutter. Objects keep using their previous path until the new one is ready. 0 = no limit; try 20000 if the game stutters.",
+				"Info": "Only needed on big maps. Working out a path goes through every cell of the map once, and each target and each object size needs a path of its own. This sets how many cells may be worked through per frame, so a long calculation is spread over a few frames instead of causing a stutter; objects keep their previous path until the new one is ready. A 1920 x 1080 frame with 16 px cells has only about 8,000 cells, which takes well under a millisecond, so it needs no limit. On a big map, start with about a quarter of its cells (Diagnostics$ shows the map size): a new path then takes up to 4 frames. 0 = no limit.",
 				"Type": "Editbox Number",
 				"DefaultState": 0,
 				"Minimum": 0,
@@ -1440,7 +1440,7 @@
 			},
 			{
 				"Title": "Crowd spreading (0 = off, 1 to 10)",
-				"Info": "Objects with personal space that arrive at a crowd round their target go round it to the free side, so the crowd gathers on all sides of the target instead of piling up behind, and when the way in is jammed they take another entrance. Higher = they go further round. Costs one extra path calculation around the crowd while it gathers (at most every 10 frames, or every N frames of Update moving targets if that is higher). 0 = off.",
+				"Info": "For objects with personal space. When objects crowd round their target, the ones still coming walk round the crowd to a free side instead of queueing behind it, so the crowd gathers on all sides; if the way in is jammed they take another entrance. The number is how much they avoid the crowd: crossing a cell where the crowd stands counts as walking that many extra cells. Low (1-3): they only step round a small crowd. High (7-10): they take a long way round rather than push through. Default 6. 0 = off: they queue behind each other, and the extra path calculation it needs (around the crowd only, at most every 10 frames) is saved.",
 				"Type": "Editbox Number",
 				"DefaultState": 6,
 				"Minimum": 0,
