@@ -329,6 +329,9 @@ namespace FlowPath
 		bool targetBlocked = false;
 		// Fleeing only: far enough from the threat by path (or out of its reach), so there is nothing to run from.
 		bool safe = false;
+		// Fleeing only: how far the object still is from where it runs to (the flee map's value, in pixels). It keeps
+		// falling while the object gets away; see FleeProgress.
+		float fleeLeft = Inf;
 		// A really clear path: it exists and it leads to the destination itself.
 		bool Clear() const { return reachable && !targetBlocked; }
 	};

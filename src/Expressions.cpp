@@ -364,7 +364,8 @@ float Extension::FleeDirection(int fixedA, int fixedThreat, int safeDistance, fl
 // ---- Objects told to flee ("Make object flee from object") -----------------------------------------------------------
 // The object runs from every instance of the threat object at once, so it never runs from one into another. It stops
 // fleeing once it is the safe distance away from all of them by path, or has reached the best spot it can (the
-// farthest it can get, or a corner it cannot leave), so it never stands pushing into a wall. When the threats are gone (destroyed), it keeps
+// farthest it can get, a corner it cannot leave, or as close as the others let it get), so it never stands pushing
+// into a wall or its neighbours. When the threats are gone (destroyed), it keeps
 // fleeing from where they last were, until it is that far from there too (or "Stop fleeing" is used).
 
 bool Extension::StillFleeing(int fixedValue, float x, float y, float radius, FlowPath::Sample* answer)
@@ -372,7 +373,7 @@ bool Extension::StillFleeing(int fixedValue, float x, float y, float radius, Flo
 	const auto it = fleeing.find(fixedValue);
 	if (it == fleeing.end())
 		return false;
-	const FleeState& f = it->second;
+	FleeState& f = it->second;
 	const std::vector<FlowPath::Target>* threats = InstancesOfList(f.threatList);
 	if (threats)
 	{
@@ -389,9 +390,18 @@ bool Extension::StillFleeing(int fixedValue, float x, float y, float radius, Flo
 	const FlowPath::Sample s = (threats && !threats->empty())
 		? sys.QueryFleeMany(x, y, radius, 0x20000 + f.threatList, *threats, f.safeDistance, f.stretch)
 		: FlowPath::Sample();
-	if (!threats || threats->empty() || s.safe || s.atTarget)
+	if (!threats || threats->empty())
 	{
-		fleeing.erase(it); // safe, or at the best spot it can reach: fleeing is over
+		fleeing.erase(it); // nothing to run from
+		return false;
+	}
+	// Safe, at the best spot it can reach, or no longer getting anywhere (the spot it runs to is taken by others, or
+	// it is pinned in a corner by them): fleeing is over, it has arrived
+	// (No answer yet, while the fields are still being calculated, is not the end.)
+	if (s.safe || s.atTarget || (s.reachable && f.progress.Stalled(s, sys.tick, sys.map.cellSize)))
+	{
+		fleeing.erase(it);
+		fleeReached[fixedValue] = { x, y };
 		return false;
 	}
 	if (answer)

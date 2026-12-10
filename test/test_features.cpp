@@ -242,9 +242,12 @@ int main()
 		Wall(r.map, 20, 0, 20, 29);
 		f = r.QueryFlee(100.f, 100.f, 500.f, 100.f, 8.f, 300.f, 1.2f);
 		CHECK(f.reachable && f.atTarget, "a threat that cannot reach the object: it is safe");
-		// No safe distance: run as far as possible, then stop
+		// No safe distance: run as far as possible, then stop. Straight away from the threat is the wall two cells to
+		// the left, a spot only a little farther than where it stands; the farthest spot is the bottom left corner.
 		f = r.QueryFlee(400.f, 100.f, 500.f, 100.f, 8.f, 0.f, 1.2f);
-		CHECK(f.reachable && !f.atTarget && f.vec.x < -0.5f, "no safe distance: flees towards the farthest spot");
+		CHECK(f.reachable && !f.atTarget && f.vec.y > 0.7f, "no safe distance: flees towards the farthest spot, not into the wall nearby");
+		const Vec2 far = Walk(400.f, 100.f, 600, 2.f, [&](float x, float y) { return r.QueryFlee(x, y, 500.f, 100.f, 8.f, 0.f, 1.2f); });
+		CHECK(far.x < 380.f && far.y > 440.f, "and stops there");
 		// Odd input
 		CHECK(!r.QueryFlee(NaN, 100.f, 500.f, 100.f, 8.f, 300.f, 1.2f).reachable, "a position that is not a number gives no direction");
 		f = r.QueryFlee(400.f, 100.f, 500.f, 100.f, 8.f, NaN, NaN);

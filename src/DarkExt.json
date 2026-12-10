@@ -216,6 +216,10 @@
 				10,
 				"Object is fleeing"
 			],
+			[
+				11,
+				"Object has reached its fleeing destination"
+			],
 			"Separator",
 			[
 				9,
@@ -848,6 +852,16 @@
 					[
 						"Object",
 						"Objects that may be fleeing"
+					]
+				]
+			},
+			{
+				"Title": "%o : %0 has reached its fleeing destination",
+				"Triggered": false,
+				"Parameters": [
+					[
+						"Object",
+						"Objects that may have finished fleeing"
 					]
 				]
 			}

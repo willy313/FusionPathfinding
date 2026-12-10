@@ -459,12 +459,18 @@ void Extension::MakeObjectsFlee(RunObject*, RunObject*, int safeDistance, float 
 	}
 	if (safeDistance < 0)
 		FlowLog::Warn("FleeSafeDistance", "Make object flee: safe distance %d is negative, 0 (as far away as possible) is used", safeDistance);
-	const FleeState state = { threat, (float)(std::max)(safeDistance, 0), stretch };
 	for (auto pObj : DarkEdif::ObjectIterator(rhPtr, oil, DarkEdif::Selection::Implicit))
 	{
 		HeaderObject* const ho = pObj ? pObj->get_rHo() : nullptr;
-		if (ho)
-			fleeing[ho->GetFixedValue()] = state;
+		if (!ho)
+			continue;
+		const int fixed = ho->GetFixedValue();
+		const auto it = fleeing.find(fixed);
+		// Already fleeing from the same object (this action is usually done every frame the threat is seen): only the
+		// settings change, so it keeps track of whether it still gets anywhere
+		FleeState& state = (it != fleeing.end() && it->second.threatList == threat) ? it->second : (fleeing[fixed] = FleeState());
+		state.threatList = threat; state.safeDistance = (float)(std::max)(safeDistance, 0); state.stretch = stretch;
+		fleeReached.erase(fixed);
 	}
 #else
 	(void)safeDistance; (void)stretch;
@@ -485,7 +491,10 @@ void Extension::StopObjectsFleeing(RunObject*)
 	{
 		HeaderObject* const ho = pObj ? pObj->get_rHo() : nullptr;
 		if (ho)
+		{
 			fleeing.erase(ho->GetFixedValue());
+			fleeReached.erase(ho->GetFixedValue());
+		}
 	}
 #endif
 	FP_CATCH_VOID("StopObjectsFleeing")

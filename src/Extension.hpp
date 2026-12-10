@@ -115,8 +115,12 @@ public:
 	std::vector<InstanceList> instanceLists; // this frame's lists
 	std::uint64_t instanceListsTick = ~0ull;
 	// Objects told to flee ("Make object flee from object"): Fixed value -> what from, and how
-	struct FleeState { short threatList; float safeDistance; float stretch; };
+	struct FleeState { short threatList; float safeDistance; float stretch; FlowPath::FleeProgress progress; };
 	std::unordered_map<int, FleeState> fleeing;
+	// Objects whose fleeing ended by itself (safe, or as far as they can get): Fixed value -> where it ended. Kept
+	// until they flee again or "Stop fleeing" is used; "has reached its fleeing destination" is true while they stay there.
+	struct FleeEnd { float x, y; };
+	std::unordered_map<int, FleeEnd> fleeReached;
 	// Per threat object: where its instances were when last seen, so objects keep fleeing from that spot after the
 	// threat is gone (a mine that disappeared, a grenade that exploded)
 	struct LastThreats { std::uint64_t tick = 0; std::vector<FlowPath::Target> targets; };
@@ -170,6 +174,7 @@ public:
 	bool LineOfSightBetweenPositions(int x1, int y1, int x2, int y2);
 	bool ObjectCanSeeObject(int objectListA, int objectListB, int distance);
 	bool ObjectIsFleeing(int objectList);
+	bool ObjectReachedFleeDestination(int objectList);
 
 	// Expressions
 	float Direction(int fixedA, int fixedB, int directions);

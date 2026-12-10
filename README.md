@@ -90,6 +90,7 @@ The drawing is made when Fusion draws the extension object, so objects drawn in 
 | **Path between positions is clear** | The same with positions and a radius you choose |
 | **Position is inside an obstacle** | Checks one position |
 | **Object is fleeing** (Fleeing) | Picks the instances that were told to flee and are not safe yet (see Fleeing). Negated, the ones that are not fleeing |
+| **Object has reached its fleeing destination** (Fleeing) | Picks the instances whose fleeing ended by itself: safe, or at the best spot they could reach. Stays true while they stay there (within two cells), until they flee again or **Stop object fleeing** is used |
 | **Object can see object** (Line of sight) | Picks the instances of the first object that see at least one instance of the second within the given distance (0 = any distance): no obstacle on the straight line between their hotspots. The cells the hotspots are in do not count, so a grenade lying against a wall is still seen |
 | **There is a line of sight between two positions** (Line of sight) | No obstacle on the straight line between them. Checked on the map's cells, so it is as fine as the cell size; the line is infinitely thin, so it sees through gaps too narrow to walk through. Positions outside the map are never in sight |
 
@@ -152,10 +153,22 @@ The easy way is the action **Make object flee from object** (menu: Pathfinders) 
 	Enemy : Stop
 ```
 
+To make them wait where they fled to for a while instead of coming straight back, stop them there and only end it after a few seconds (put this event above the chase events, and add **NOT Enemy has reached its fleeing destination** to those):
+
+```
+* Directional pathfinder : Enemy has reached its fleeing destination
+	Enemy : Stop
+	Enemy : Add 1 to Alterable Value A
+
+* Enemy : Alterable Value A > 180
+	Enemy : Set Alterable Value A to 0
+	Directional pathfinder : Stop Enemy fleeing
+```
+
 - **All instances of the threat count:** an enemy runs from every grenade at once, so it never runs from one into another. Grenades thrown later count too.
-- **Fleeing ends by itself** once the object is the safe distance away from all of them by path, or has reached the best spot it can get to (the farthest place, or a corner it cannot leave), so it never stands pushing into a wall. When the threats are gone (a mine that disappeared, a grenade that exploded), it keeps fleeing from where they last were, until it is that far from there too. **Stop object fleeing** ends it at once. A safe distance larger than the map means fleeing only ends with Stop. Doing the action again while the object flees only updates the settings.
+- **Fleeing ends by itself** once the object is the safe distance away from all of them by path, or has reached the best spot it can get to (the farthest place, or a corner it cannot leave), so it never stands pushing into a wall. In a group, the ones that cannot get any closer to that spot because the others are already there (about one and a half seconds without getting anywhere) have arrived too, so they don't stand jostling for ever. When the threats are gone (a mine that disappeared, a grenade that exploded), it keeps fleeing from where they last were, until it is that far from there too. **Stop object fleeing** ends it at once. A safe distance larger than the map means fleeing only ends with Stop. Doing the action again while the object flees only updates the settings.
 - **Safe distance** (pixels, by path): 0 = keep running as far away as possible, until Stop is used. Places the threat cannot reach at all count as safe.
-- **Stretch** (1 to 10): how willing the object is to slip past the threat to reach better escape routes. 1 = straight away from it, even into a corner; 1.5 to 2 = breaks out sideways. Different enemies can use different values, for example an alterable value.
+- **Stretch** (1 to 10): how willing the object is to slip past the threat to reach better escape routes. 1 = away from it, around walls to the places that are really far, but not past the threat, so it can end up cornered; 1.5 to 2 = breaks out sideways, past the threat if that leads somewhere much better. Different enemies can use different values, for example an alterable value.
 - Personal space applies to fleeing objects too.
 - Cost: about one and a half to three normal paths, shared by every object of the same size fleeing from the same threat with the same settings. The fleeing state is forgotten when the object is destroyed or the frame ends.
 
@@ -188,7 +201,7 @@ Show these in a String or Counter object for the object you are testing:
 
 ## For developers
 - The core is plain C++ without Fusion: `src/PathMap.hpp` (the map), `src/PathField.hpp` (a path field: to one destination, to the nearest of several, or away from a threat), `src/Crowd.hpp` (personal space), `src/DebugPictures.hpp` (on-screen drawing data) and `src/FlowField.hpp` (ties them together). The Fusion side is `Extension.cpp` (set-up, per-frame update, on-screen drawing), `Actions.cpp`, `Conditions.cpp` and `Expressions.cpp`; `Logger.hpp` keeps the log.
-- Tests (run in the "core-tests" CI job, or locally with `g++ -std=c++17 test/<name>.cpp`): `test_flowfield.cpp` (behaviour), `test_body.cpp` (a round-bodied unit that stops when it touches a wall, like a Fusion sprite, must always reach its target), `test_stress.cpp` (odd input: numbers that are not numbers, huge or blocked maps, maps that change every frame, crowds on one spot), `test_features.cpp` (line of sight, the performance settings, nearest and fleeing) and `test_logger.cpp`.
+- Tests (run in the "core-tests" CI job, or locally with `g++ -std=c++17 test/<name>.cpp`): `test_flowfield.cpp` (behaviour), `test_body.cpp` (a round-bodied unit that stops when it touches a wall, like a Fusion sprite, must always reach its target), `test_stress.cpp` (odd input: numbers that are not numbers, huge or blocked maps, maps that change every frame, crowds on one spot), `test_features.cpp` (line of sight, the performance settings, nearest and fleeing), `test_flee.cpp` (a group of enemies with personal space fleeing from a mine on a real level: nobody may get stuck on a wall, stop in a pocket, or keep fleeing for ever) and `test_logger.cpp`.
 - `python test/check_signatures.py` compares `DarkExt.json` with the C++ declarations; it runs first in the build.
 - Renaming an editor property keeps its saved value only if the old name is given as `OldTitle` in `DarkExt.json`.
 - `tools/MenuEditor.html` is an editor for the menus and texts; `python tools/update_menu_editor.py` refreshes it from `DarkExt.json`.

@@ -67,6 +67,7 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 	LinkCondition(8, LineOfSightBetweenPositions);
 	LinkCondition(9, ObjectCanSeeObject);
 	LinkCondition(10, ObjectIsFleeing);
+	LinkCondition(11, ObjectReachedFleeDestination);
 
 	LinkExpression(0, Direction);
 	LinkExpression(1, DirectionAt);
@@ -148,6 +149,8 @@ void Extension::ForgetDestroyedObjects()
 		sys.map.RemoveArea(key);
 	for (auto it = fleeing.begin(); it != fleeing.end();)
 		it = Runtime.RunObjPtrFromFixed(it->first) ? std::next(it) : fleeing.erase(it);
+	for (auto it = fleeReached.begin(); it != fleeReached.end();)
+		it = Runtime.RunObjPtrFromFixed(it->first) ? std::next(it) : fleeReached.erase(it);
 	// last known threat positions nobody flees from any more
 	for (auto it = lastThreats.begin(); it != lastThreats.end();)
 	{

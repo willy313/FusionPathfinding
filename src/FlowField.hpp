@@ -56,6 +56,28 @@ namespace FlowPath
 	// One of several destinations, for QueryNearest: an id (the object's Fixed value) and its position.
 	struct Target { int id = 0; float x = 0.f, y = 0.f; };
 
+	// Whether a fleeing object still gets anywhere. In a group the first ones take the best spot, and the ones behind
+	// them can't get in: their neighbours push them back as hard as the flee direction pulls, so they turn back and
+	// forth on the spot for ever. The same happens when others pin it into a corner. Keep one per fleeing object and
+	// ask once per answer: true once it has not got at least half a cell closer to where it runs to (Sample::fleeLeft)
+	// for `patience` frames. Then it is as far as it can get, like at its best spot. If the flee map changes a lot
+	// (a moving threat, a new wall) it starts counting again.
+	struct FleeProgress
+	{
+		float best = Inf;
+		std::uint64_t since = 0;
+		bool Stalled(const Sample& s, std::uint64_t tick, float cellSize, std::uint64_t patience = 90)
+		{
+			if (!(s.fleeLeft < Inf)) return false;
+			if (best == Inf || s.fleeLeft < best - 0.5f * cellSize || s.fleeLeft > best + 2.f * cellSize)
+			{
+				best = s.fleeLeft; since = tick;
+				return false;
+			}
+			return tick - since >= patience;
+		}
+	};
+
 	class System
 	{
 	public:
@@ -509,6 +531,7 @@ namespace FlowPath
 			const Field* const fl = Ready(fleeKey, flee);
 			if (!fl) return Sample();
 			Sample s = SampleField(map, *fl, ax, ay, Aim());
+			s.fleeLeft = s.distance;
 			s.distance = fromThreat.distance;
 			if (!s.reachable) return s;
 			if ((s.vec.x == 0.f && s.vec.y == 0.f) || AtBestSpot(*fl, ax, ay))
@@ -542,6 +565,11 @@ namespace FlowPath
 			float farthest = 0.f;
 			for (float d : D) if (d != Inf && d > farthest) farthest = d;
 			const float cap = safeCells > 0.f ? (std::min)(safeCells, farthest) : farthest;
+			// A slope of exactly 1 would make the result just "cap - D" again, the plain distance, whose dead ends and
+			// pockets (any spot next to a wall that is a little farther than its neighbours) would stop the object
+			// there. A little more than 1 lets really far places pull from a distance, so stretch 1 still means "straight
+			// away" but not "into the nearest pocket".
+			const float slope = k + 0.25f;
 			std::vector<Seed> seeds;
 			seeds.reserve(D.size());
 			for (std::size_t i = 0; i < D.size(); ++i)
@@ -550,7 +578,7 @@ namespace FlowPath
 				const float d = (D[i] == Inf || D[i] > cap) ? cap : D[i];
 				Seed sd;
 				sd.cx = (int)(i % (std::size_t)map.width); sd.cy = (int)(i / (std::size_t)map.width);
-				sd.cost = k * (cap - d);
+				sd.cost = slope * (cap - d);
 				seeds.push_back(sd);
 			}
 			flee.SetSeeds(std::move(seeds));

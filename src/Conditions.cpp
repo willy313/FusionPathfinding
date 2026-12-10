@@ -257,3 +257,29 @@ bool Extension::ObjectIsFleeing(int objectList)
 #endif
 	FP_CATCH("ObjectIsFleeing", false)
 }
+
+// Picks the instances whose fleeing has ended by itself: far enough away, or at the best spot they could reach. It
+// stays true while they stay there (within two cells), until they are made to flee again or "Stop fleeing" is used,
+// so they can wait there instead of going straight back.
+bool Extension::ObjectReachedFleeDestination(int objectList)
+{
+	FlowLog::Mark(FlowLog::C_CondFleeReached, objectList);
+	FP_TRY
+#ifdef _WIN32
+	return PickObjects(objectList, [&](HeaderObject* ho) {
+		const int fixed = ho->GetFixedValue();
+		const float x = (float)ho->get_X(), y = (float)ho->get_Y();
+		if (fleeing.count(fixed) && StillFleeing(fixed, x, y, PathRadius(ho, sizePercent), nullptr))
+			return false; // still on its way
+		const auto it = fleeReached.find(fixed);
+		if (it == fleeReached.end())
+			return false;
+		const float reach = 2.f * sys.map.cellSize;
+		return std::hypot(x - it->second.x, y - it->second.y) <= reach;
+	});
+#else
+	(void)objectList;
+	return false;
+#endif
+	FP_CATCH("ObjectReachedFleeDestination", false)
+}
