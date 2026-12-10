@@ -55,6 +55,16 @@ void Extension::WarnMapSize(int width, int height, int cellSize, const char* act
 			"pathfinder's %.0f MB. With more destinations than that, paths are worked out again more often. Bigger cells use far "
 			"less: twice the cell size is a quarter of the memory", action, sys.map.width, sys.map.height, pathMB, fit,
 			(double)sys.memoryBudget / (1024.0 * 1024.0));
+	WarnCellsPerFrame(action);
+}
+
+// "Limit path calculations" lower than the map needs: a path would take more than half a second, so more is used.
+void Extension::WarnCellsPerFrame(const char* action)
+{
+	if (sys.cellsPerFrame != 0 && sys.CellsPerFrame() > sys.cellsPerFrame)
+		FlowLog::Warn("CellsPerFrameLow", "%s: a limit of %d cells per frame is too low for this map of %d cells (a path would take %.0f "
+			"frames); %d are used, so a path is ready within %d frames", action, (int)sys.cellsPerFrame, (int)sys.map.CellCount(),
+			std::ceil((double)sys.map.CellCount() / (double)sys.cellsPerFrame), (int)sys.CellsPerFrame(), (int)FlowPath::System::MaxBuildFrames);
 }
 
 // The size of the frame in cells of this size.
@@ -556,6 +566,16 @@ void Extension::RebuildMapToFitFrame(int cellSize)
 /// PERFORMANCE
 ///
 
+// Limit path calculations (cells per frame, 0 = no limit): a path is worked out over several frames, this many
+// cells per frame for all paths together (at least enough for a path within half a second; see CellsPerFrame).
+void Extension::LimitCellsPerFrame(int cells)
+{
+	FP_TRY
+	sys.cellsPerFrame = (std::size_t)(std::max)(cells, 0);
+	WarnCellsPerFrame("Limit path calculations per frame");
+	FP_CATCH_VOID("LimitCellsPerFrame")
+}
+
 // Destination precision (1 = exact): destination cells are grouped into blocks of this many cells, so a moving target
 // needs a new path less often. Objects still go to the target's exact position when they get close.
 void Extension::SetDestinationPrecision(int cells)
@@ -576,13 +596,6 @@ void Extension::SetMovingTargetUpdate(int frames)
 		FlowLog::Warn("MovingTargetUpdate", "Update moving targets every N frames: %d is outside 1..600, it is limited to that range", frames);
 	sys.followEvery = (std::min)((std::max)(frames, 1), 600);
 	FP_CATCH_VOID("SetMovingTargetUpdate")
-}
-
-void Extension::LimitCellsPerFrame(int cells)
-{
-	FP_TRY
-	sys.cellsPerFrame = (std::size_t)(std::max)(cells, 0);
-	FP_CATCH_VOID("LimitCellsPerFrame")
 }
 
 // Maximum chase distance (pixels by path, 0 = no limit): objects farther than this from their target get no path,

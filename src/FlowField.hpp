@@ -93,6 +93,15 @@ namespace FlowPath
 		std::size_t memoryBudget = 64u << 20;
 		std::uint64_t idleTicks = 600;         // fields nobody asked for in this many frames are forgotten
 		std::size_t cellsPerFrame = 0;         // 0 = calculate a field completely the moment it is asked for
+		// However low cellsPerFrame is set, at least this share of the map is worked through per frame, so a path is
+		// always ready within MaxBuildFrames frames (half a second); see CellsPerFrame
+		static constexpr std::size_t MaxBuildFrames = 30;
+		// The cells worked through per frame (0 = no limit): cellsPerFrame, or more if that is too low for the map
+		std::size_t CellsPerFrame() const
+		{
+			if (cellsPerFrame == 0) return 0;
+			return (std::max)(cellsPerFrame, (map.CellCount() + MaxBuildFrames - 1) / MaxBuildFrames);
+		}
 
 		// Performance settings (the extension's properties). The defaults change nothing.
 		int precision = 1;            // destination precision: destinations are grouped into blocks of this many cells
@@ -458,24 +467,24 @@ namespace FlowPath
 			if (cellsPerFrame == 0)
 				return; // fields are calculated in full when they are asked for
 
-			std::size_t left = cellsPerFrame;
+			std::size_t left = CellsPerFrame();
 			// The fields to work on (forgetting fields to make room must not disturb the walk through them)
-			std::vector<Field*> todo;
+			std::vector<std::pair<const FieldKey*, Field*>> todo;
 			for (auto& kv : fields)
 			{
 				Field& f = kv.second;
 				// A calculation under way is finished; a new one is only started for a field asked for just now.
-				if (f.building || (f.NeedsBuild(map) && tick - f.lastUsed <= 1)) todo.push_back(&f);
+				if (f.building || (f.NeedsBuild(map) && tick - f.lastUsed <= 1)) todo.push_back({ &kv.first, &f });
 			}
 			// Calculations under way first: finishing them frees their working memory
-			std::stable_partition(todo.begin(), todo.end(), [](const Field* f) { return f->building; });
+			std::stable_partition(todo.begin(), todo.end(), [](const auto& t) { return t.second->building; });
 			// All of them count as in use while this runs, so making room for one never forgets another in the list
 			++question;
-			for (Field* const pf : todo) pf->question = question;
+			for (const auto& t : todo) t.second->question = question;
 			bool started = false;
-			for (Field* const pf : todo)
+			for (const auto& t : todo)
 			{
-				Field& f = *pf;
+				Field& f = *t.second;
 				started |= f.building;
 				// A new calculation only starts if it fits in the memory, or if nothing else is being worked out
 				// (so at least one path always gets on); otherwise it waits for a later frame
@@ -485,8 +494,10 @@ namespace FlowPath
 					if (started) continue;
 				}
 				started = true;
+				const std::uint32_t buildsBefore = f.builds;
 				const std::size_t used = f.Step(map, left);
 				left = used < left ? left - used : 0;
+				if (f.builds != buildsBefore) OfferStandIn(*t.first, f);
 				if (left == 0) break;
 			}
 		}
@@ -681,6 +692,25 @@ namespace FlowPath
 			fields.erase(best);
 			lastField = nullptr;
 			return true;
+		}
+
+		// A field just finished in Update stands in for the others of its kind from now on, unless the one standing in
+		// was asked for more recently. Without this, a target that moves to another cell before its path is ready
+		// would never have one: the finished path is for a cell nobody asks about any more, so it would never be
+		// asked for, and only a field asked for while ready becomes the stand-in (Ready).
+		void OfferStandIn(const FieldKey& key, const Field& f)
+		{
+			if (key.kind == FieldKind::Nearest || !f.ready) return;
+			FieldKey family = key;
+			family.x = family.y = 0;
+			const auto prev = lastReady.find(family);
+			if (prev != lastReady.end())
+			{
+				const auto old = fields.find(prev->second);
+				if (old != fields.end() && old->second.ready && old->second.lastUsed > f.lastUsed) return;
+			}
+			lastReady[family] = key;
+			lastRecorded = FieldKey(); // (Ready records the next field asked for again)
 		}
 
 		// The field to answer from: this one once it is ready, otherwise the previous one of the same kind (being

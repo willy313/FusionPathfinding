@@ -126,15 +126,15 @@
 				"Performance",
 				[
 					21,
-					"Destination precision"
+					"Limit path calculations per frame"
 				],
 				[
 					22,
-					"Update moving target every N frames"
+					"Destination precision"
 				],
 				[
 					23,
-					"Limit path calculations per frame"
+					"Update moving target every N frames"
 				],
 				[
 					24,
@@ -634,6 +634,15 @@
 				]
 			},
 			{
+				"Title": "Limit path calculations to %0 cells per frame (0 = no limit)",
+				"Parameters": [
+					[
+						"Integer",
+						"Cells per frame (0 = no limit; try 20000 if the game stutters)"
+					]
+				]
+			},
+			{
 				"Title": "Set destination precision to %0 cells",
 				"Parameters": [
 					[
@@ -648,15 +657,6 @@
 					[
 						"Integer",
 						"Frames (1 = every frame; try 2 to 5 for fast targets)"
-					]
-				]
-			},
-			{
-				"Title": "Limit path calculations to %0 cells per frame (0 = no limit)",
-				"Parameters": [
-					[
-						"Integer",
-						"Cells per frame (0 = no limit; try 20000 if the game stutters)"
 					]
 				]
 			},
@@ -1235,7 +1235,7 @@
 			},
 			{
 				"Title": "Limit path calculations (cells per frame, 0 = no limit)",
-				"Info": "Only needed on big maps. Working out a path goes through every cell of the map once, and each target and each object size needs a path of its own. This sets how many cells may be worked through per frame, so a long calculation is spread over a few frames instead of causing a stutter; objects keep their previous path until the new one is ready. A 1920 x 1080 frame with 16 px cells has only about 8,000 cells, which takes well under a millisecond, so it needs no limit. On a big map, start with about a quarter of its cells (MapWidth x MapHeight is the number of cells): a new path then takes up to 4 frames. 0 = no limit.",
+				"Info": "Only needed on big maps. Working out a path goes through every cell of the map once, and each target and each object size needs a path of its own. This sets how many cells may be worked through per frame, so a long calculation is spread over a few frames instead of causing a stutter; objects keep their previous path until the new one is ready. A 1920 x 1080 frame with 16 px cells has only about 8,000 cells, which takes well under a millisecond, so it needs no limit. On a big map, start with about a quarter of its cells (MapWidth x MapHeight is the number of cells): a new path then takes up to 4 frames. A limit too low for the map is raised, so a path is always ready within half a second (with a warning). 0 = no limit.",
 				"Type": "Editbox Number",
 				"DefaultState": 0,
 				"Minimum": 0,

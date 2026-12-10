@@ -663,6 +663,29 @@ int main()
 		CHECK(growing > 8.f && growing < 16.f && s.crowd.Find(1)->r == 16.f, "once apart they grow back to their full space, slowly");
 	}
 
+	// ---- "Limit path calculations" set far too low for the map: a path still gets finished --------------------------
+	// (Found in a game: a limit of 1 cell per frame on a map of about a million cells. A path would have taken hours,
+	// so the enemy never got a direction while the player walked about and new paths piled up.)
+	{
+		System s; s.ResizeMap(400, 200, 4.f, 0.f, 0.f); // 80,000 cells
+		Wall(s.map, 200, 0, 201, 150);                   // a wall to go round
+		s.cellsPerFrame = 1;
+		float ex = 100.f, ey = 100.f, px = 1300.f, py = 100.f;
+		int firstDirection = -1, frames = 0;
+		for (; frames < 2000; ++frames)
+		{
+			s.Update();
+			py = 100.f + (float)(frames % 400);            // the player keeps walking up and down
+			const Sample a = s.Query(ex, ey, px, py, 6.f);
+			if (a.reachable && firstDirection < 0) firstDirection = frames;
+			ex += a.vec.x * 4.f; ey += a.vec.y * 4.f;
+			if (std::hypot(px - ex, py - ey) < 20.f) break;
+		}
+		printf("      limit of 1 cell per frame on 80,000 cells: first direction after %d frames, caught the player after %d\n", firstDirection, frames);
+		CHECK(firstDirection >= 0 && firstDirection <= 40, "with a limit far too low for the map, a path is still ready within about half a second");
+		CHECK(frames < 2000, "and the enemy goes round the wall and catches the moving player");
+	}
+
 	printf(fails ? "\n%d FAILED\n" : "\nALL FEATURE TESTS PASSED\n", fails);
 	return fails ? 1 : 0;
 }

@@ -146,6 +146,7 @@ public:
 	// ======================================
 	void NewMap(int width, int height, int cellSize, int originX, int originY, const char* action);
 	void WarnMapSize(int width, int height, int cellSize, const char* action);
+	void WarnCellsPerFrame(const char* action);
 	void FrameSizeInCells(int cellSize, int& width, int& height) const;
 	void ApplyObjectObstacles(bool add);
 	void ForgetObjectObstacle(int fixedValue);
@@ -214,9 +215,9 @@ public:
 	void RebuildMap(int width, int height, int cellSize, int originX, int originY);
 	void RebuildMapToFitFrame(int cellSize);
 	// Performance
+	void LimitCellsPerFrame(int cells);
 	void SetDestinationPrecision(int cells);
 	void SetMovingTargetUpdate(int frames);
-	void LimitCellsPerFrame(int cells);
 	void SetMaxChaseDistance(int pixels);
 	void SetCrowdSpreading(int strength);
 	// Pathfinder debug

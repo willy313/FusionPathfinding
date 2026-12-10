@@ -48,9 +48,9 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 	LinkAction(18, SetPathfindingResolution);
 	LinkAction(19, RebuildMap);
 	LinkAction(20, RebuildMapToFitFrame);
-	LinkAction(21, SetDestinationPrecision);
-	LinkAction(22, SetMovingTargetUpdate);
-	LinkAction(23, LimitCellsPerFrame);
+	LinkAction(21, LimitCellsPerFrame);
+	LinkAction(22, SetDestinationPrecision);
+	LinkAction(23, SetMovingTargetUpdate);
 	LinkAction(24, SetMaxChaseDistance);
 	LinkAction(25, SetCrowdSpreading);
 	LinkAction(26, DebugShowMap);
