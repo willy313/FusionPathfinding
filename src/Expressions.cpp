@@ -65,20 +65,14 @@ void Extension::RefreshAgents()
 // ---- Reaching the destination ----------------------------------------------------------------------------------
 // A crowd can never all stand on the target: it clumps up around it. So "reached" means: within `distance` pixels of
 // the target by path, or touching (with the personal-space circle) a chain of crowd members that leads to one that
-// is. The answer for the whole crowd is worked out once per tick and target.
+// is, while that clump is packed round the target (so a long queue with room left in front keeps moving; see
+// System::CrowdReached). The answer for the whole crowd is worked out once per tick and target.
 const std::vector<char>& Extension::ReachedSet(int fixedB, float bx, float by, int distance)
 {
 	const std::size_t count = sys.crowd.agents.size();
 	if (reachCache.tick != sys.tick || reachCache.fixedB != fixedB || reachCache.distance != distance || reachCache.agents != count)
 	{
-		std::vector<char> core(count, 0);
-		for (std::size_t i = 0; i < count; ++i)
-		{
-			const FlowPath::Agent& a = sys.crowd.agents[i];
-			const FlowPath::Sample s = sys.Query(a.x, a.y, bx, by, a.pathR, fixedB);
-			core[i] = (s.reachable && s.distance <= (float)distance) ? 1 : 0;
-		}
-		reachCache.reached = sys.crowd.ReachedByClump(core);
+		reachCache.reached = sys.CrowdReached(bx, by, fixedB, (float)distance);
 		reachCache.tick = sys.tick; reachCache.fixedB = fixedB; reachCache.distance = distance; reachCache.agents = count;
 	}
 	return reachCache.reached;

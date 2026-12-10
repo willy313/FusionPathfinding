@@ -6,6 +6,8 @@
 // a push away from the neighbours whose personal space overlaps its own, itself left out.
 
 #include "PathField.hpp"
+#include <queue>
+#include <functional>
 
 namespace FlowPath
 {
@@ -121,6 +123,47 @@ namespace FlowPath
 					const float dx = a.x - o.x, dy = a.y - o.y;
 					if (std::sqrt(dx * dx + dy * dy) <= (a.r + o.r) * slack) { reached[k] = 1; queue.push_back(k); }
 				});
+			}
+			return reached;
+		}
+
+		// Like the above, but a long line of objects that only touch each other does not count: the clump grows from
+		// the ones in `core` outwards in order of their path distance `dist` (pixels, one per object), and an object
+		// touching it only joins while the clump is packed: all its members together take up at least a third of the
+		// room an object can stand in within that path distance of the destination (areaWithin(d), in square
+		// pixels). In the open, objects queueing behind the clump keep coming and gather round the destination; in a
+		// corridor or a dead end, where there is little room, the queue counts as arrived.
+		template<class Area> std::vector<char> ReachedByPackedClump(const std::vector<char>& core, const std::vector<float>& dist, Area areaWithin, float slack = 1.15f) const
+		{
+			std::vector<char> reached(core);
+			reached.resize(agents.size(), 0);
+			const auto footprint = [](const Agent& a) { const float r = a.r > 0.f ? a.r : a.pathR; return 4.f * r * r; };
+			float packed = 0.f;
+			using Item = std::pair<float, std::size_t>; // (path distance, object)
+			std::priority_queue<Item, std::vector<Item>, std::greater<Item>> next;
+			const auto touch = [&](std::size_t i) {
+				const Agent& a = agents[i];
+				ForEachNear(a.x, a.y, (a.r + maxRadius) * slack, [&](const Agent& o) {
+					const std::size_t k = (std::size_t)(&o - agents.data());
+					if (reached[k] || k >= dist.size() || !(dist[k] < Inf)) return;
+					const float dx = a.x - o.x, dy = a.y - o.y;
+					if (std::sqrt(dx * dx + dy * dy) <= (a.r + o.r) * slack) next.push({ dist[k], k });
+				});
+			};
+			for (std::size_t i = 0; i < reached.size(); ++i)
+				if (reached[i]) packed += footprint(agents[i]);
+			for (std::size_t i = 0; i < reached.size(); ++i)
+				if (reached[i]) touch(i);
+			while (!next.empty())
+			{
+				const Item it = next.top(); next.pop();
+				if (reached[it.second]) continue;
+				const float add = footprint(agents[it.second]);
+				// (the nearest waiting object is the easiest to accept: if it is not packed, no farther one is)
+				if (packed + add < 0.35f * areaWithin(it.first)) break;
+				reached[it.second] = 1;
+				packed += add;
+				touch(it.second);
 			}
 			return reached;
 		}

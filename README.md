@@ -85,7 +85,7 @@ The drawing is made when Fusion draws the extension object, so objects drawn in 
 | Condition (menu) | Use |
 |---|---|
 | **Object has a clear path** (Path is clear) | Picks the instances of the first object that have a clear path to the target, like Fusion's own object conditions: the actions of the event apply to those alone. Negated, it picks the ones without a path. The event runs if at least one instance passes |
-| **Object has reached its destination** (Destination reached) | Picks the instances that are within the given distance of the target, or touch a clump of objects with personal space that is |
+| **Object has reached its destination** (Destination reached) | Picks the instances that are within the given distance of the target, or touch a clump of objects with personal space that is, as long as that clump is packed around the target. A queue of objects that only touch each other, with free room left near the target, keeps moving and fills that room first; in a narrow corridor the queue counts as arrived |
 | **All objects have a clear path / have reached their destination** | One yes or no for the whole group, e.g. *when all enemies have arrived, open the door*. Does not change which instances are picked |
 | **Path between positions is clear** | The same with positions and a radius you choose |
 | **Position is inside an obstacle** | Checks one position |

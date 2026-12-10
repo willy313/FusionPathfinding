@@ -137,6 +137,53 @@ namespace FlowPath
 			return last.answer;
 		}
 
+		// Which objects of the crowd have reached the destination (bx, by): the ones within `distance` pixels of it
+		// by path, and the ones packed in around them (see Crowd::ReachedByPackedClump). One entry per crowd object,
+		// in the order of crowd.agents. Call after crowd.Rebuild().
+		std::vector<char> CrowdReached(float bx, float by, int targetId, float distance)
+		{
+			const std::size_t n = crowd.agents.size();
+			std::vector<char> core(n, 0);
+			std::vector<float> dist(n, Inf);
+			float smallest = Inf, farthest = 0.f;
+			for (std::size_t i = 0; i < n; ++i)
+			{
+				const Agent& a = crowd.agents[i];
+				const Sample s = Query(a.x, a.y, bx, by, a.pathR, targetId);
+				if (!s.reachable) continue;
+				dist[i] = s.distance;
+				core[i] = s.distance <= distance ? 1 : 0;
+				smallest = (std::min)(smallest, a.pathR);
+				farthest = (std::max)(farthest, s.distance);
+			}
+			if (smallest == Inf) return core;
+			if (farthest <= distance) return core; // everybody is there already
+			// The room within a path distance: how many cells the smallest of them can stand in, per half cell of
+			// distance (added up, so cells[b] counts the cells up to b half cells away)
+			const float bin = map.cellSize * 0.5f;
+			std::vector<std::uint32_t> cells((std::size_t)(std::min)(farthest / bin + 2.f, 1.0e7f), 0u);
+			if (!std::isnan(bx) && !std::isnan(by))
+			{
+				int cls; float snapped;
+				SizeClass(smallest, cls, snapped);
+				const FieldKey key = SingleKey(SafeCoordinate(bx), SafeCoordinate(by), cls, targetId);
+				Field& f = Get(key, snapped);
+				if (const Field* const use = Ready(key, f))
+					for (std::size_t i = 0; i < use->dist.size(); ++i)
+					{
+						if (!use->Usable((int)i)) continue;
+						const float b = use->dist[i] * map.cellSize / bin;
+						if (b < (float)cells.size()) ++cells[(std::size_t)b];
+					}
+			}
+			for (std::size_t b = 1; b < cells.size(); ++b) cells[b] += cells[b - 1];
+			const float cellArea = map.cellSize * map.cellSize;
+			return crowd.ReachedByPackedClump(core, dist, [&](float d) {
+				const float b = d / bin;
+				return b >= 0.f ? (float)cells[(std::size_t)(std::min)(b, (float)(cells.size() - 1))] * cellArea : 0.f;
+			});
+		}
+
 		// Which way from A to the nearest of several destinations (by path) for an object of the given radius.
 		// groupId names the set of destinations (the extension uses the object type): every object of the same size
 		// heading for the same group shares one field. nearestId receives the id of the destination it leads to

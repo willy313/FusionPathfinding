@@ -341,6 +341,58 @@ int main()
 		CHECK(v.CanSee(322.f, 450.f, 100.f, 450.f) && !v.CanSee(NaN, 1.f, 2.f, 3.f), "an object against a wall sees out; values that are not numbers see nothing");
 	}
 
+	// "Has reached" with a crowd streaming in through a gap: the ones that only touch the queue in front of them must
+	// not count as arrived while there is room round the target, or the crowd freezes into a long tail (a user's
+	// video). In a dead-end corridor, though, the queue does count, so nobody stands pushing for ever.
+	{
+		struct Case { const char* name; bool corridor; };
+		for (const Case& cs : { Case{ "open room behind a gap", false }, Case{ "dead-end corridor", true } })
+		{
+			System s; s.ResizeMap(60, 40, 16.f, 0.f, 0.f);
+			float tx, ty;
+			if (!cs.corridor) { Wall(s.map, 30, 0, 30, 17); Wall(s.map, 30, 22, 30, 39); tx = 200.f; ty = 320.f; }
+			else { Wall(s.map, 0, 17, 39, 17); Wall(s.map, 0, 21, 39, 21); Wall(s.map, 0, 18, 0, 20); tx = 40.f; ty = 312.f; }
+			const int N = 60; const float pr = 8.f, rad = 6.f;
+			std::vector<Vec2> u;
+			for (int i = 0; i < N; ++i) u.push_back({ 640.f + (float)(i % 6) * 20.f, 230.f + (float)(i / 6) * 18.f });
+			std::vector<char> reached;
+			for (int step = 0; step < 3000; ++step)
+			{
+				s.Update();
+				s.crowd.Clear();
+				for (int i = 0; i < N; ++i) { Agent a; a.id = i + 1; a.x = u[i].x; a.y = u[i].y; a.r = pr; a.pathR = rad; s.crowd.Add(a); }
+				s.crowd.Rebuild();
+				reached = s.CrowdReached(tx, ty, 99, 64.f);
+				for (int i = 0; i < N; ++i)
+				{
+					const Agent* self = s.crowd.Find(i + 1);
+					if (reached[(std::size_t)(self - s.crowd.agents.data())]) continue; // stops
+					Sample m = s.Query(u[i].x, u[i].y, tx, ty, rad, 99);
+					if (!m.reachable) continue;
+					ApplyCrowd(s.map, rad, u[i].x, u[i].y, m, s.crowd.Separation(*self));
+					u[i].x += m.vec.x * 2.f; u[i].y += m.vec.y * 2.f;
+				}
+			}
+			int arrived = 0; float tail = 0.f;
+			for (int i = 0; i < N; ++i)
+			{
+				arrived += reached[(std::size_t)(s.crowd.Find(i + 1) - s.crowd.agents.data())];
+				tail = (std::max)(tail, s.Query(u[i].x, u[i].y, tx, ty, rad, 99).distance);
+			}
+			char msg[200];
+			if (!cs.corridor)
+			{
+				std::snprintf(msg, sizeof msg, "%s: the crowd gathers round the target instead of stopping in a tail (farthest %.0f px by path, the gap is 280 px away; %d of %d arrived)", cs.name, tail, arrived, N);
+				CHECK(tail < 180.f && arrived == N, msg);
+			}
+			else
+			{
+				std::snprintf(msg, sizeof msg, "%s: the queue counts as arrived (%d of %d, farthest %.0f px)", cs.name, arrived, N, tail);
+				CHECK(arrived == N, msg);
+			}
+		}
+	}
+
 	printf(fails ? "\n%d FAILED\n" : "\nALL FEATURE TESTS PASSED\n", fails);
 	return fails ? 1 : 0;
 }
