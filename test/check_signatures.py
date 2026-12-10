@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks DarkExt.json against the C++ declarations: IDs, parameter types/counts, return types, menus, %n titles."""
+"""Checks DarkExt.json against the C++ declarations: IDs (in menu order), parameter types/counts, return types, %n titles."""
 import json, re, sys, os
 src = os.path.join(os.path.dirname(__file__), '..', 'src')
 j = json.load(open(os.path.join(src, 'DarkExt.json'), encoding='utf-8'))['UK English']
@@ -21,9 +21,6 @@ for m in re.finditer(r'^\t(void|bool|float|int|const TCHAR\*)\s+(\w+)\(([^)]*)\)
 links = {k: {int(i): n for i, n in re.findall(r'Link%s\((\d+),\s*(\w+)\)' % k, cpp)} for k in ('Action', 'Condition', 'Expression')}
 TYPE = {'Integer': 'int', 'Float': 'float', 'Object': 'RunObject*', 'Text': 'constTCHAR*'}
 
-# Out of the menus on purpose, kept only so events made with them still load (removed actions do nothing)
-HIDDEN = {'Action': {4, 8, 9, 10, 11, 14, 15}, 'Condition': {4, 5}, 'Expression': {19, 20}}
-
 def flat_ids(menu):
     out = []
     for e in menu:
@@ -38,9 +35,10 @@ for kind, key, menukey in (('Action', 'Actions', 'ActionMenu'), ('Condition', 'C
     items = j[key]
     if sorted(links[kind]) != list(range(len(items))):
         errors.append(f'{kind}: linked IDs {sorted(links[kind])} != 0..{len(items)-1}')
-    ids = sorted(flat_ids(j[menukey]))
-    if ids != sorted(set(range(len(items))) - HIDDEN[kind]):
-        errors.append(f'{kind}: menu IDs {ids} do not list every ID exactly once')
+    # every ID is in the menu exactly once, and the IDs count up from the top of the menu to the bottom
+    ids = flat_ids(j[menukey])
+    if ids != list(range(len(items))):
+        errors.append(f'{kind}: menu IDs {ids} are not 0..{len(items)-1} from top to bottom')
     for i, item in enumerate(items):
         fn = links[kind].get(i)
         if fn not in decl: errors.append(f'{kind} {i}: function {fn} not declared in Extension.hpp'); continue

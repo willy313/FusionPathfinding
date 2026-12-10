@@ -1,9 +1,16 @@
 #include "Common.hpp"
-#include <iomanip>
-using namespace std::chrono_literals;
+
+// The extension object: made when the frame starts (it reads the properties and links the actions, conditions and
+// expressions), updated every frame by Handle(), destroyed when the frame ends.
+//
+//  - construction, destruction and the per-frame update
+//  - the helpers that actions, conditions and expressions share (Resolve, SteerDirection, ...)
+//  - the on-screen debug drawing
+//
+// The actions, conditions and expressions themselves are in Actions.cpp, Conditions.cpp and Expressions.cpp.
 
 ///
-/// EXTENSION CONSTRUCTOR/DESTRUCTOR
+/// CONSTRUCTION, DESTRUCTION AND THE PER-FRAME UPDATE
 ///
 
 #ifdef _WIN32
@@ -18,89 +25,68 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 	objCExtPtr(objCExtPtr), Runtime(this, objCExtPtr), FusionDebugger(this)
 #endif
 {
-	// The log is kept in memory (Diagnostics$). Crash handlers are only installed once a log file is set, and only
-	// then is anything written to disk.
-	FlowLog::Logger::Get().BeginSession("Directional pathfinder started");
-	FlowLog::Mark(FlowLog::C_Construct);
-	WatchForCrashes(); // if a log file was set in an earlier frame
-
-	LinkAction(0, RebuildMap);
-	LinkAction(1, RebuildMapToFitFrame);
-	LinkAction(2, RemoveAllObstacles);
-	LinkAction(3, AddBackdropObstacles);
-	LinkAction(4, AddBackdropObstaclesOldAction);
-	LinkAction(5, AddObjectsAsObstacles);
-	LinkAction(6, RemoveObjectsAsObstacles);
-	LinkAction(7, LimitCellsPerFrame);
-	LinkAction(8, AddObjectsToAvoid);
-	LinkAction(9, AddPositionToAvoid);
-	LinkAction(10, RemoveObjectsToAvoid);
-	LinkAction(11, RemoveAllAreasToAvoid);
-	LinkAction(12, GivePersonalSpace);
-	LinkAction(13, RemoveAllPersonalSpace);
-	LinkAction(14, DebugSaveMapImage);
-	LinkAction(15, DebugSaveOutlineImage);
-	LinkAction(16, RefreshBackdropsInArea);
-	LinkAction(17, RefreshBackdrops);
-	LinkAction(18, SetBackdropPrecision);
-	LinkAction(19, SetPathfinderSizePercent);
-	LinkAction(20, SetLogFile);
-	LinkAction(21, RemoveBackdropObstacles);
-	LinkAction(22, RemovePersonalSpace);
-	LinkAction(23, DebugShowMap);
-	LinkAction(24, DebugShowObject);
-	LinkAction(25, ClearDiagnostics);
-	LinkAction(26, SetDestinationPrecision);
-	LinkAction(27, SetMovingTargetUpdate);
-	LinkAction(28, SetMaxChaseDistance);
-	LinkAction(29, MakeObjectsFlee);
-	LinkAction(30, StopObjectsFleeing);
-	LinkAction(31, SetCrowdSpreading);
-	LinkAction(32, DebugShowAllObjects);
-	LinkAction(33, AddObjectsAsTerrain);
-	LinkAction(34, AddAreaAsTerrain);
-	LinkAction(35, RemoveObjectsFromTerrain);
-	LinkAction(36, RemoveAllTerrain);
+	// The ID numbers are their places in the menus (counted from the top), which is also their order in DarkExt.json
+	// and in Extension.hpp. test/check_signatures.py checks that all three agree.
+	LinkAction(0, AddObjectsAsObstacles);
+	LinkAction(1, AddBackdropObstacles);
+	LinkAction(2, RemoveObjectsAsObstacles);
+	LinkAction(3, RemoveBackdropObstacles);
+	LinkAction(4, RemoveAllObstacles);
+	LinkAction(5, RefreshBackdrops);
+	LinkAction(6, RefreshBackdropsInArea);
+	LinkAction(7, SetBackdropPrecision);
+	LinkAction(8, AddObjectsAsTerrain);
+	LinkAction(9, AddAreaAsTerrain);
+	LinkAction(10, RemoveObjectsFromTerrain);
+	LinkAction(11, RemoveAllTerrain);
+	LinkAction(12, SetPathfinderSizePercent);
+	LinkAction(13, GivePersonalSpace);
+	LinkAction(14, RemovePersonalSpace);
+	LinkAction(15, RemoveAllPersonalSpace);
+	LinkAction(16, MakeObjectsFlee);
+	LinkAction(17, StopObjectsFleeing);
+	LinkAction(18, RebuildMap);
+	LinkAction(19, RebuildMapToFitFrame);
+	LinkAction(20, SetDestinationPrecision);
+	LinkAction(21, SetMovingTargetUpdate);
+	LinkAction(22, LimitCellsPerFrame);
+	LinkAction(23, SetMaxChaseDistance);
+	LinkAction(24, SetCrowdSpreading);
+	LinkAction(25, DebugShowMap);
+	LinkAction(26, DebugShowObject);
+	LinkAction(27, DebugShowAllObjects);
 
 	LinkCondition(0, PositionIsObstacle);
-	LinkCondition(1, PathBetweenObjectsIsClear);
-	LinkCondition(2, PathBetweenPositionsIsClear);
-	LinkCondition(3, ObjectReachedDestination);
-	LinkCondition(4, AnyObjectReachedDestination);
-	LinkCondition(5, AnyPathBetweenObjectsIsClear);
-	LinkCondition(6, ObjectHasClearPath);
-	LinkCondition(7, ObjectHasReached);
-	LinkCondition(8, LineOfSightBetweenPositions);
-	LinkCondition(9, ObjectCanSeeObject);
-	LinkCondition(10, ObjectIsFleeing);
-	LinkCondition(11, ObjectReachedFleeDestination);
-	LinkCondition(12, ObjectIsOverTerrain);
-	LinkCondition(13, ObjectIsOverAnyTerrain);
+	LinkCondition(1, ObjectIsOverTerrain);
+	LinkCondition(2, ObjectIsOverAnyTerrain);
+	LinkCondition(3, ObjectHasClearPath);
+	LinkCondition(4, AllObjectsHaveClearPath);
+	LinkCondition(5, PathBetweenPositionsIsClear);
+	LinkCondition(6, ObjectHasReached);
+	LinkCondition(7, AllObjectsHaveReached);
+	LinkCondition(8, ObjectIsFleeing);
+	LinkCondition(9, ObjectReachedFleeDestination);
+	LinkCondition(10, ObjectCanSeeObject);
+	LinkCondition(11, LineOfSightBetweenPositions);
 
-	LinkExpression(0, Direction);
-	LinkExpression(1, DirectionAt);
-	LinkExpression(2, PathDistance);
-	LinkExpression(3, PathDistanceAt);
-	LinkExpression(4, HasPath);
-	LinkExpression(5, HasPathAt);
-	LinkExpression(6, IsObstacle);
-	LinkExpression(7, MapWidth);
-	LinkExpression(8, MapHeight);
-	LinkExpression(9, CellSize);
-	LinkExpression(10, ObstacleCells);
-	LinkExpression(11, RememberedDestinations);
-	LinkExpression(12, LastError);
-	LinkExpression(13, LogPath);
-	LinkExpression(14, HasReached);
-	LinkExpression(15, Diagnostics);
-	LinkExpression(16, DirectionToNearest);
-	LinkExpression(17, DistanceToNearest);
-	LinkExpression(18, NearestTarget);
-	LinkExpression(19, FleeDirection);
-	LinkExpression(20, FleeDirectionAt);
-	LinkExpression(21, FleeingDirection);
-	LinkExpression(22, TerrainAt);
-	LinkExpression(23, TerrainCostAt);
+	LinkExpression(0, IsObstacle);
+	LinkExpression(1, ObstacleCells);
+	LinkExpression(2, TerrainAt);
+	LinkExpression(3, TerrainCostAt);
+	LinkExpression(4, Direction);
+	LinkExpression(5, DirectionAt);
+	LinkExpression(6, DirectionToNearest);
+	LinkExpression(7, FleeingDirection);
+	LinkExpression(8, PathDistance);
+	LinkExpression(9, PathDistanceAt);
+	LinkExpression(10, DistanceToNearest);
+	LinkExpression(11, NearestTarget);
+	LinkExpression(12, HasReached);
+	LinkExpression(13, HasPath);
+	LinkExpression(14, HasPathAt);
+	LinkExpression(15, MapWidth);
+	LinkExpression(16, MapHeight);
+	LinkExpression(17, CellSize);
 
 	// Properties set in the Fusion editor
 	const int cell = (std::max)(2, (int)edPtr->Props.GetPropertyNum("Pathfinding resolution: cell size (pixels)"sv));
@@ -118,28 +104,28 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 	int frameWidth, frameHeight;
 	FrameSizeInCells(cell, frameWidth, frameHeight);
 	NewMap(width > 0 ? width : frameWidth, height > 0 ? height : frameHeight, cell, 0, 0, "Properties");
-	FlowLog::Info("map %d x %d cells of %d px; limit %zu cells per frame; destination precision %d; moving targets every %d frames; chase distance %.0f px; add backdrops on start: %s",
-		sys.map.width, sys.map.height, cell, sys.cellsPerFrame, sys.precision, sys.followEvery, sys.maxChaseDistance, readBackdropsOnStart ? "yes" : "no");
+
+	// Shown in Fusion's debugger (when the game is run with the debugger), under this object
+	FusionDebugger.AddItemToDebugger(_T("Map: "), nullptr, [](Extension* const ext, std::tstring& out) {
+		const FlowPath::Map& m = ext->sys.map;
+		out = std::to_tstring(m.width) + _T(" x ") + std::to_tstring(m.height) + _T(" cells of ") + std::to_tstring((int)m.cellSize) +
+			_T(" px, ") + std::to_tstring(m.ObstacleCount()) + _T(" hold obstacles");
+	}, nullptr, 500);
+	FusionDebugger.AddItemToDebugger(_T("Remembered paths: "), 0, [](Extension* const ext) { return (int)ext->sys.fields.size(); }, nullptr, 500);
+	FusionDebugger.AddItemToDebugger(_T("Objects with personal space: "), 0, [](Extension* const ext) { return (int)ext->sys.crowd.agents.size(); }, nullptr, 500);
+	FusionDebugger.AddItemToDebugger(_T("Last warning: "), nullptr, [](Extension* const, std::tstring& out) {
+		const std::string& last = FlowLog::Log::Get().Last();
+		out = last.empty() ? std::tstring(_T("none")) : DarkEdif::UTF8ToTString(last);
+	}, nullptr, 500);
 }
 
 Extension::~Extension()
 {
-	FlowLog::Mark(FlowLog::C_Destruct);
 	DebugFreeBrushes();
-	FlowLog::Info("extension destroyed");
-	if (watchingCrashes)
-		FlowLog::Logger::Get().RemoveCrashHandlers();
 }
 
-void Extension::WatchForCrashes()
-{
-	if (watchingCrashes || FlowLog::Logger::Get().Path().empty())
-		return;
-	FlowLog::Logger::Get().InstallCrashHandlers();
-	watchingCrashes = true;
-}
-
-// Objects destroyed while they were obstacles or terrain would otherwise stay on the map for good.
+// Objects destroyed while they were obstacles or terrain would otherwise stay on the map for good (and fleeing
+// objects in the lists for good).
 void Extension::ForgetDestroyedObjects()
 {
 #ifdef _WIN32
@@ -169,7 +155,6 @@ void Extension::ForgetDestroyedObjects()
 // Runs every frame
 REFLAG Extension::Handle()
 {
-	FlowLog::Mark(FlowLog::C_Handle);
 	FP_TRY
 	if (readBackdropsOnStart)
 	{
@@ -183,21 +168,14 @@ REFLAG Extension::Handle()
 	// Forgets path fields nobody asks for any more, and continues calculations within the per-frame limit
 	sys.Update();
 
-	// What a crash report should say about the current state
-	FlowLog::Snapshot snap;
-	snap.mapW = sys.map.width; snap.mapH = sys.map.height; snap.cell = sys.map.cellSize;
-	snap.fields = (int)sys.fields.size(); snap.agents = (int)sys.crowd.agents.size(); snap.groups = (int)avoidGroups.size();
-	snap.obstacleObjects = (int)objectObstacles.size(); snap.terrain = (int)sys.map.terrain.size();
-	FlowLog::Logger::Get().SetSnapshot(snap);
-
 	// On-screen debug drawing: cover the window so Fusion asks the object to draw, and redraw every frame.
 	// When it is turned off, one last redraw clears the screen.
 	if (DebugDrawingOn() || debugWasShown)
 	{
 		debugWasShown = DebugDrawingOn();
-		// If Fusion never asks the object to draw, say why that usually is (once): LastError$ shows it too.
+		// If Fusion never asks the object to draw, say why that usually is
 		if (debugWasShown && ++debugFramesWithoutDisplay == 60)
-			FlowLog::Error("DebugNoDisplay", "Debug drawing is on, but Fusion has not asked the object to draw for 60 frames. "
+			FlowLog::Warn("DebugNoDisplay", "Debug drawing is on, but Fusion has not asked the object to draw for 60 frames. "
 				"If the object was in this frame before this version, delete it and insert it again; also check it is visible (not hidden by an event or at start).");
 		DebugCoverWindow();
 		rdPtr->get_roc()->set_changed(true);
@@ -247,7 +225,6 @@ void Extension::OnFontChanged(bool colorEdit, DarkEdif::Rect * rect)
 void Extension::Display()
 {
 	// Called by Fusion when it draws this object: the on-screen debug drawing (end of this file)
-	FlowLog::Mark(FlowLog::C_Display);
 	FP_TRY
 	debugFramesWithoutDisplay = 0;
 	if (DebugDrawingOn())
@@ -304,6 +281,255 @@ long Extension::UnlinkedExpression(int ID)
 	if ((std::size_t)ID < Edif::SDK->ExpressionInfos.size() && Edif::SDK->ExpressionInfos[ID]->Flags.ef == ExpReturnType::String)
 		return (long)Runtime.CopyString(_T(""));
 	return 0;
+}
+
+///
+/// SHARED BY ACTIONS, CONDITIONS AND EXPRESSIONS
+///
+
+// Looks up an object by its Fixed value (Fixed("Enemy") in the expression editor).
+// Gives its hotspot position, the radius pathfinding should use for it (its own size, scaled by the size percent)
+// and, optionally, its current Fusion direction (0-31, -1 if unknown).
+bool Extension::Resolve(int fixedValue, float& x, float& y, float& radius, int* currentDirection)
+{
+#ifdef _WIN32
+	if (fixedValue == 0 || fixedValue == -1)
+	{
+		FlowLog::Warn("ResolveInvalid", "Fixed value %d is not an object: the object may not exist (yet), or Fixed(\"...\") was used on an object type without instances", fixedValue);
+		return false;
+	}
+	auto ro = Runtime.RunObjPtrFromFixed(fixedValue);
+	if (!ro)
+	{
+		FlowLog::Warn("ResolveGone", "Fixed value %d could not be turned into an object: it has been destroyed, or does not exist yet", fixedValue);
+		return false;
+	}
+	HeaderObject* const ho = ro->get_rHo();
+	x = (float)ho->get_X();
+	y = (float)ho->get_Y();
+	radius = PathRadius(ho, sizePercent);
+	if (debugShowAll)
+		DebugNoteType(ho);
+
+	if (currentDirection)
+	{
+		// Fusion's own direction number for this object (0-31); the roc structure is null for objects without movement
+		rCom* const roc = ro->get_roc();
+		*currentDirection = roc ? (((roc->rcDir % 32) + 32) % 32) : -1;
+	}
+	return true;
+#else
+	(void)fixedValue; (void)x; (void)y; (void)radius; (void)currentDirection;
+	return false;
+#endif
+}
+
+// "Show all object outlines": remembers the object type of an object the pathfinder works with (a short list)
+void Extension::DebugNoteType(HeaderObject* ho)
+{
+#ifdef _WIN32
+	const short oil = rhPtr->GetOIListIndexFromOi(ho->get_Oi());
+	if (oil >= 0 && std::find(debugSeenTypes.begin(), debugSeenTypes.end(), oil) == debugSeenTypes.end())
+		debugSeenTypes.push_back(oil);
+#else
+	(void)ho;
+#endif
+}
+
+// Collects every instance of the objects that keep their distance from each other (all instances, whatever is
+// currently picked, including ones created since) into the crowd.
+void Extension::RefreshAgents()
+{
+	sys.crowd.Clear();
+#ifdef _WIN32
+	for (const AvoidGroup& g : avoidGroups)
+		for (auto pObj : DarkEdif::ObjectIterator(rhPtr, g.oil, DarkEdif::Selection::All))
+		{
+			if (!pObj)
+				continue;
+			HeaderObject* const ho = pObj->get_rHo();
+			if (!ho)
+				continue;
+			FlowPath::Agent a;
+			a.id = ho->GetFixedValue();
+			a.x = (float)ho->get_X();
+			a.y = (float)ho->get_Y();
+			a.r = g.radius > 0.f ? g.radius : InscribedRadius(ho); // personal space around the hotspot, when there is room
+			a.rMin = g.minRadius > 0.f ? (std::min)(g.minRadius, a.r) : -1.f; // when crowded (see System::UpdateSpacing)
+			a.pathR = PathRadius(ho, sizePercent);                 // what pathfinding uses for this object
+			sys.crowd.Add(a); // Crowd ignores unusable values (not finite, absurd sizes)
+		}
+#endif
+	sys.crowd.Rebuild();
+	sys.UpdateSpacing();
+}
+
+// Reaching the destination. A crowd can never all stand on the target: it clumps up around it. So "reached" means: within `distance` pixels of
+// the target by path, or touching (with the personal-space circle) a chain of crowd members that leads to one that
+// is, while that clump is packed round the target (so a long queue with room left in front keeps moving; see
+// System::CrowdReached). The answer for the whole crowd is worked out once per tick and target.
+const std::vector<char>& Extension::ReachedSet(int fixedB, float bx, float by, int distance)
+{
+	// (the crowd changes size when personal space is given or removed during the frame: answer afresh then)
+	const std::size_t count = sys.crowd.agents.size();
+	if (reachAnswersTick != sys.tick || reachAnswersAgents != count)
+	{
+		reachAnswers.clear();
+		reachAnswersTick = sys.tick;
+		reachAnswersAgents = count;
+	}
+	for (const ReachAnswer& a : reachAnswers)
+		if (a.fixedB == fixedB && a.distance == distance)
+			return a.reached;
+	reachAnswers.push_back({ fixedB, distance, sys.CrowdReached(bx, by, fixedB, (float)distance) });
+	return reachAnswers.back().reached;
+}
+
+bool Extension::ReachedDestination(int fixedA, float ax, float ay, float aRadius, int fixedB, float bx, float by, int distance)
+{
+	distance = (std::max)(distance, 0);
+	if (const FlowPath::Agent* self = sys.crowd.Find(fixedA))
+	{
+		const std::vector<char>& set = ReachedSet(fixedB, bx, by, distance);
+		const std::size_t idx = (std::size_t)(self - sys.crowd.agents.data());
+		if (idx < set.size())
+			return set[idx] != 0;
+	}
+	// Not part of a crowd: judged on its own
+	const FlowPath::Sample s = sys.Query(ax, ay, bx, by, aRadius, fixedB);
+	return s.reachable && s.distance <= (float)distance;
+}
+
+// Shared by the object expressions that give a direction (Direction, DirectionToNearest, FleeingDirection).
+float Extension::SteerDirection(int fixedA, float ax, float ay, float aRadius, int currentDir, FlowPath::Sample sample, int directions)
+{
+	// Keep distance from the other objects of the crowd (the object asking is excluded), without being pushed into
+	// walls. A mover that has no path at all is still pushed apart from its neighbours, so they don't stack up.
+	if (const FlowPath::Agent* self = sys.crowd.Find(fixedA))
+	{
+		const FlowPath::Vec2 push = sys.crowd.Separation(*self);
+		if (!FlowPath::SeparateWithoutPath(sample, push))
+			FlowPath::ApplyCrowd(sys.map, aRadius, ax, ay, sample, push);
+	}
+	const float result = FlowPath::FormatDirection(sample, directions);
+	if (result >= 0.f || currentDir < 0)
+		return result;
+
+	// No path, already arrived, or safe: hand back the object's own current direction, so it keeps its heading
+	// instead of receiving an invalid value. (Use HasPath / PathDistance if you need to react to these cases.)
+	return (directions <= 1 || directions >= 360) ? (float)currentDir * 11.25f : (float)currentDir;
+}
+
+// The nearest of several destinations. One field leads to every instance of the target object at once, so each
+// object heads for whichever is nearest by path. The Fixed value of any instance stands for all instances of that
+// object. The field is shared by every object of the same size and recalculated when an instance is created,
+// destroyed or moves to another cell.
+const std::vector<FlowPath::Target>* Extension::InstancesOf(int fixedValue, int& groupId)
+{
+#ifdef _WIN32
+	if (fixedValue == 0 || fixedValue == -1)
+	{
+		FlowLog::Warn("NearestInvalid", "Fixed value %d is not an object: give the Fixed value of any instance of the objects to look for", fixedValue);
+		return nullptr;
+	}
+	auto ro = Runtime.RunObjPtrFromFixed(fixedValue);
+	HeaderObject* const any = ro ? ro->get_rHo() : nullptr;
+	if (!any)
+	{
+		FlowLog::Warn("NearestGone", "Fixed value %d could not be turned into an object: it has been destroyed, or does not exist yet", fixedValue);
+		return nullptr;
+	}
+	objInfoList* const type = any->get_OiList();
+	const short oi = any->get_Oi();
+	groupId = oi;
+	if (instanceListsTick != sys.tick)
+	{
+		instanceLists.clear();
+		instanceListsTick = sys.tick;
+	}
+	for (const InstanceList& l : instanceLists)
+		if (l.key == oi)
+			return &l.targets;
+
+	// Every instance of the type, picked or not: from the type's first instance along the chain of the next ones
+	InstanceList list;
+	list.key = oi;
+	int guard = 0;
+	for (short n = type ? type->get_Object() : (short)-1; n >= 0 && guard < 100000; ++guard)
+	{
+		auto obj = rhPtr->GetObjectListOblOffsetByIndex((std::size_t)n);
+		HeaderObject* const ho = obj ? obj->get_rHo() : nullptr;
+		if (!ho)
+			break;
+		FlowPath::Target t;
+		t.id = ho->GetFixedValue();
+		t.x = (float)ho->get_X();
+		t.y = (float)ho->get_Y();
+		list.targets.push_back(t);
+		n = ho->get_NumNext();
+	}
+	instanceLists.push_back(std::move(list));
+	return &instanceLists.back().targets;
+#else
+	(void)fixedValue; (void)groupId;
+	return nullptr;
+#endif
+}
+
+// Shared by the three "nearest" expressions: asking all three for the same objects in one frame costs one lookup each.
+FlowPath::Sample Extension::AskNearest(int fixedA, int fixedAnyTarget, float& ax, float& ay, float& aRadius, int* currentDirection, int* nearestId)
+{
+	if (nearestId)
+		*nearestId = FlowPath::System::NoTarget;
+	int group = 0;
+	if (!Resolve(fixedA, ax, ay, aRadius, currentDirection))
+		return FlowPath::Sample();
+	const std::vector<FlowPath::Target>* const targets = InstancesOf(fixedAnyTarget, group);
+	if (!targets)
+		return FlowPath::Sample();
+	return sys.QueryNearest(ax, ay, aRadius, group, *targets, nearestId);
+}
+
+// Objects told to flee ("Make object flee from object"). The object runs from all the threat instances it was told to
+// flee from at once, so it never runs from one into another (see System::QueryFleeMany in FlowField.hpp). It stops
+// fleeing once it is the safe distance away from all of them by path, or has reached the best spot it can (the
+// farthest it can get, a corner it cannot leave, or as close as the others let it get), so it never stands pushing
+// into a wall or its neighbours. When a threat is gone (destroyed), it keeps fleeing from where it last was, until it
+// is that far from there too (or "Stop fleeing" is used).
+bool Extension::StillFleeing(int fixedValue, float x, float y, float radius, FlowPath::Sample* answer)
+{
+	const auto it = fleeing.find(fixedValue);
+	if (it == fleeing.end())
+		return false;
+	FleeState& f = it->second;
+#ifdef _WIN32
+	// Where its threats are now; one that is gone stays where it was last seen
+	for (FlowPath::Target& t : f.threats)
+		if (RunObject* const obj = Runtime.RunObjPtrFromFixed(t.id))
+			if (HeaderObject* const ho = obj->get_rHo())
+			{
+				t.x = (float)ho->get_X();
+				t.y = (float)ho->get_Y();
+			}
+#endif
+	if (f.threats.empty())
+	{
+		fleeing.erase(it);
+		return false;
+	}
+	const FlowPath::Sample s = sys.QueryFleeMany(x, y, radius, f.group, f.threats, f.safeDistance, f.stretch);
+	// Safe, at the best spot it can reach, or no longer getting anywhere (the spot it runs to is taken by others, or
+	// it is pinned in a corner by them): fleeing is over, it has arrived.
+	// (No answer yet, while the fields are still being calculated, is not the end.)
+	if (s.safe || s.atTarget || (s.reachable && f.progress.Stalled(s, sys.tick, sys.map.cellSize)))
+	{
+		fleeing.erase(it);
+		fleeReached[fixedValue] = { x, y };
+		return false;
+	}
+	if (answer)
+		*answer = s;
+	return true;
 }
 
 ///
@@ -370,7 +596,7 @@ static std::pair<cSurface*, cSurface*> DebugBrush(std::unordered_map<std::uint32
 		mem->Create(1, 1, proto);
 		if (!mem->IsValid() || !mem->Fill(c.r, c.g, c.b))
 		{
-			FlowLog::Error("DebugBrushMem", "Debug drawing: could not make a coloured image in memory");
+			FlowLog::Warn("DebugBrushMem", "Debug drawing: could not make a coloured image in memory");
 			DeleteSurface(mem);
 			mem = nullptr;
 		}
@@ -385,7 +611,7 @@ static std::pair<cSurface*, cSurface*> DebugBrush(std::unordered_map<std::uint32
 			tex->Create(1, 1, proto);
 			if (!tex->IsValid() || !mem->Blit(*tex))
 			{
-				FlowLog::Error("DebugBrushTex", "Debug drawing: could not copy the coloured image into a texture (display driver %d)", (int)driver);
+				FlowLog::Warn("DebugBrushTex", "Debug drawing: could not copy the coloured image into a texture (display driver %d)", (int)driver);
 				DeleteSurface(tex);
 				tex = nullptr;
 			}
@@ -448,7 +674,7 @@ void Extension::DebugDraw()
 	cSurface* const frame = WinGetSurface((int)rhPtr->rhIdEditWin);
 	if (!frame)
 	{
-		FlowLog::Error("DebugNoFrame", "Debug drawing: could not get the game window's image to draw on");
+		FlowLog::Warn("DebugNoFrame", "Debug drawing: could not get the game window's image to draw on");
 		return;
 	}
 	const int wx = rhPtr->get_WindowX(), wy = rhPtr->get_WindowY();
@@ -508,8 +734,7 @@ void Extension::DebugDraw()
 	}
 
 	// The first time, find a way of drawing this Fusion runtime and display mode accept: try each on the first
-	// rectangle until one works, and report the outcome once.
-	std::string tried;
+	// rectangle until one works (a warning if none does).
 	int drawn = 0, failed = 0;
 	for (const FlowPath::DebugFill& f : fills)
 	{
@@ -527,15 +752,12 @@ void Extension::DebugDraw()
 					debugMethod = m;
 					break;
 				}
-				tried += std::string(tried.empty() ? "" : ", ") + DebugMethodName(m) + " failed";
 			}
 			if (debugMethod == DM_None)
+			{
 				debugMethod = DM_Failed;
-			debugMethodName = DebugMethodName(debugMethod);
-			FlowLog::Info("debug drawing: window %d x %d, display driver %d, window surface type %d; %s%sdrawing with: %s",
-				ww, wh, (int)frame->GetDriver(), (int)frame->GetType(), tried.c_str(), tried.empty() ? "" : "; ", DebugMethodName(debugMethod));
-			if (debugMethod == DM_Failed)
-				FlowLog::Error("DebugNoMethod", "Debug drawing: none of the ways to draw work in this display mode (driver %d); try Standard or Direct3D 9 to compare", (int)frame->GetDriver());
+				FlowLog::Warn("DebugNoMethod", "Debug drawing: none of the ways to draw work in this display mode (driver %d); try Standard or Direct3D 9 to compare", (int)frame->GetDriver());
+			}
 			++drawn;
 			continue;
 		}
@@ -547,7 +769,7 @@ void Extension::DebugDraw()
 			++failed;
 	}
 	if (failed)
-		FlowLog::Error("DebugDrawFail", "Debug drawing: %d of %d rectangles could not be drawn with %s", failed, drawn + failed, DebugMethodName(debugMethod));
+		FlowLog::Warn("DebugDrawFail", "Debug drawing: %d of %d rectangles could not be drawn with %s", failed, drawn + failed, DebugMethodName(debugMethod));
 }
 #else
 void Extension::DebugCoverWindow() {}

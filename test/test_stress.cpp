@@ -165,6 +165,25 @@ int main()
 		CHECK(c.Separation(c.agents[0]).x == 0.f, "a lone object is not pushed");
 		CHECK(c.Find(6) == nullptr && c.Find(5) != nullptr, "objects are found by their Fixed value");
 	}
+	{
+		// An object absurdly far outside the map, with destination precision on (close to the destination the
+		// distance is then the straight one, and outside the map it counts from the edge it is led back in by), must
+		// not make "has reached" slow or memory-hungry: its table of the room near the destination once grew with
+		// that distance (up to 40 MB a call)
+		System s; s.ResizeMap(60, 60, 16.f, 0.f, 0.f);
+		s.precision = 4;
+		const float tx = 480.f, ty = 940.f;
+		for (int i = 0; i < 12; ++i) { Agent a; a.id = i + 1; a.x = 400.f + 12.f * (i % 4); a.y = 300.f + 12.f * (i / 4); a.r = 8.f; a.pathR = 6.f; s.crowd.Add(a); }
+		Agent far; far.id = 100; far.x = 480.f; far.y = 5e8f; far.r = 8.f; far.pathR = 6.f; s.crowd.Add(far);
+		s.crowd.Rebuild();
+		s.CrowdReached(tx, ty, 999, 30.f); // (builds the path first)
+		auto t0 = std::chrono::steady_clock::now();
+		std::vector<char> reached;
+		for (int i = 0; i < 50; ++i) { s.Update(); reached = s.CrowdReached(tx, ty, 999, 30.f); }
+		const double ms = Ms(t0);
+		printf("      \"has reached\" with one object far outside the map: %.2f ms per frame\n", ms / 50);
+		CHECK(ms / 50 < 2.0 && reached.size() == 13 && !reached[12], "an object far outside the map keeps \"has reached\" fast (and it has not arrived)");
+	}
 
 	// ---- Debug drawing data with odd views ------------------------------------------------------------------------
 	{

@@ -79,7 +79,7 @@ public:
 	DarkEdif::FusionDebugger FusionDebugger;
 
 	// ======================================
-	// Pathfinding data
+	// Pathfinding state
 	// ======================================
 	FlowPath::System sys;               // the map, the remembered path fields and personal space (FlowField.hpp)
 	bool readBackdropsOnStart = false;  // property: read the backdrops on the first frame (Handle)
@@ -87,13 +87,70 @@ public:
 	int sizePercent = 100;              // pathfinding size of objects as a percentage of their own size
 	// Objects added as obstacles: Fixed value -> the cells they cover, so they can be moved or removed exactly.
 	std::unordered_map<int, FlowPath::CellRect> objectObstacles;
-	// Object types whose instances keep their distance from each other (see Crowd.hpp)
-	struct AvoidGroup { short oil; float radius, minRadius; }; // personal space around the hotspot (radius 0 = automatic; minRadius 0 = same)
+	// Object types whose instances keep their distance from each other (see Crowd.hpp): personal space around the
+	// hotspot (radius 0 = automatic; minRadius 0 = the same as radius)
+	struct AvoidGroup { short oil; float radius, minRadius; };
 	std::vector<AvoidGroup> avoidGroups;
-	// The last time backdrops were read (shown by Diagnostics$)
-	struct BackdropRead { int count = 0, cells = 0, obstacles = 0, layer = -1; };
-	BackdropRead lastBackdropRead;
-	bool watchingCrashes = false;       // this object installed the crash handlers (only once a log file is set)
+	// Objects told to flee ("Make object flee from object"): Fixed value -> what from, and how. The threats are the
+	// instances it was told to flee from (Fixed value), with where they were last seen, so it keeps fleeing from that
+	// spot after one is gone (a mine that disappeared, a grenade that exploded). Other instances of the same object,
+	// such as a mine dropped later somewhere else, don't count until the action is done again for them.
+	struct FleeState { std::vector<FlowPath::Target> threats; int group = 0; float safeDistance = 0.f, stretch = 1.f; FlowPath::FleeProgress progress; };
+	std::unordered_map<int, FleeState> fleeing;
+	// Objects whose fleeing ended by itself (safe, or as far as they can get): Fixed value -> where it ended. Kept
+	// until they flee again or "Stop fleeing" is used; "has reached its fleeing destination" is true while they stay there.
+	struct FleeEnd { float x, y; };
+	std::unordered_map<int, FleeEnd> fleeReached;
+
+	// ======================================
+	// Shared by actions, conditions and expressions (Extension.cpp)
+	// ======================================
+	// Object (Fixed value) -> hotspot position, pathfinding radius and (optionally) its current direction 0-31 (-1 if
+	// unknown). False, with a warning, if it is not an object.
+	bool Resolve(int fixedValue, float& x, float& y, float& radius, int* currentDirection = nullptr);
+	void RefreshAgents();               // collects the objects with personal space at their current positions
+	void ForgetDestroyedObjects();      // objects destroyed while they were obstacles, terrain or fleeing
+	// "Has this object reached its destination?" The answer for the whole crowd is worked out once per frame for
+	// each target and distance asked about (this frame's answers; usually one or two).
+	struct ReachAnswer { int fixedB; int distance; std::vector<char> reached; };
+	std::vector<ReachAnswer> reachAnswers;
+	std::uint64_t reachAnswersTick = ~0ull;
+	std::size_t reachAnswersAgents = 0;
+	const std::vector<char>& ReachedSet(int fixedB, float bx, float by, int distance);
+	bool ReachedDestination(int fixedA, float ax, float ay, float aRadius, int fixedB, float bx, float by, int distance);
+	// The direction an object should take: the answer adjusted for personal space, in the requested format, or the
+	// object's own current direction when there is none (no path, arrived, safe).
+	float SteerDirection(int fixedA, float ax, float ay, float aRadius, int currentDirection, FlowPath::Sample sample, int directions);
+	// All instances of the object type that one instance (by Fixed value) belongs to, as destinations for the "nearest"
+	// expressions; collected once per frame and type. Null if the Fixed value is not an object.
+	const std::vector<FlowPath::Target>* InstancesOf(int fixedValue, int& groupId);
+	struct InstanceList { int key; std::vector<FlowPath::Target> targets; }; // key: the type's oi
+	std::vector<InstanceList> instanceLists; // this frame's lists
+	std::uint64_t instanceListsTick = ~0ull;
+	FlowPath::Sample AskNearest(int fixedA, int fixedAnyTarget, float& ax, float& ay, float& aRadius, int* currentDirection, int* nearestId);
+	// Whether the object is still fleeing (it stops once safe), with the answer for it.
+	bool StillFleeing(int fixedValue, float x, float y, float radius, FlowPath::Sample* answer);
+
+	// ======================================
+	// Helpers of the actions (Actions.cpp)
+	// ======================================
+	void NewMap(int width, int height, int cellSize, int originX, int originY, const char* action);
+	void FrameSizeInCells(int cellSize, int& width, int& height) const;
+	void ApplyObjectObstacles(bool add);
+	void ForgetObjectObstacle(int fixedValue);
+	void ReadBackdrops(int fusionLayer, const FlowPath::CellRect& area, bool clearFirst);
+	void ApplyObjectTerrain(bool add, const std::string& name, float multiplier);
+
+	// ======================================
+	// Helpers of the conditions (Conditions.cpp)
+	// ======================================
+	// Whether every picked instance of the first object passes (has a clear path to / has reached the target).
+	bool AllObjects(int objectListA, int objectListB, int distance, bool reachedMode);
+	// Keeps the picked instances that pass (or fail, when the condition is negated).
+	template<class Test> bool PickObjects(int objectList, Test passes);
+	// Makes these Fusion's picked instances, per object type (an empty list picks none of that type). Returns whether any are.
+	using PickedList = std::vector<std::pair<objInfoList*, std::vector<HeaderObject*>>>;
+	bool SetPicked(const PickedList& kept);
 
 	// ======================================
 	// On-screen debug drawing (the end of Extension.cpp): the map and the outlines of chosen object types
@@ -109,142 +166,98 @@ public:
 	// RGB -> 1x1 images of that colour: { image for the game window (a texture in Direct3D), the same in memory }
 	std::unordered_map<std::uint32_t, std::pair<void*, void*>> debugBrushes;
 	int debugMethod = 0;                // how rectangles are drawn: 0 = not chosen yet, else one of DebugMethod in Extension.cpp
-	const char* debugMethodName = "not chosen yet"; // shown by Diagnostics$
 	bool DebugDrawingOn() const { return debugShowMap || debugShowAll || !debugObjects.empty(); }
 	void DebugCoverWindow();
 	void DebugDraw();
 	void DebugFreeBrushes();
 
 	// ======================================
-	// Helpers
+	// Actions, conditions and expressions: in the order of their menus, which is also the order of their IDs
+	// (see the Link calls in Extension.cpp)
 	// ======================================
-	void NewMap(int width, int height, int cellSize, int originX, int originY, const char* action);
-	void FrameSizeInCells(int cellSize, int& width, int& height) const;
-	void ApplyObjectObstacles(bool add);
-	void ForgetObjectObstacle(int fixedValue);
-	void ForgetDestroyedObjects();      // objects destroyed while they were obstacles or terrain
-	void ReadBackdrops(int fusionLayer, const FlowPath::CellRect& area, bool clearFirst);
-	void ApplyObjectTerrain(bool add, const std::string& name, float multiplier);
-	void RefreshAgents();               // collects the objects with personal space at their current positions
-	void WatchForCrashes();             // installs the crash handlers once a log file is set
-	// object -> hotspot position, pathfinding radius and (optionally) its current direction 0-31 (-1 if unknown)
-	bool Resolve(int fixedValue, float& x, float& y, float& radius, int* currentDirection = nullptr);
-	// Shared by the four object conditions: reachedMode asks "reached its destination" instead of "clear path"; any asks for at least one instead of all.
-	bool EvaluateObjects(int objectListA, int objectListB, int distance, bool reachedMode, bool any);
-	// Shared by the conditions that pick: keeps the instances that pass (or fail, when negated).
-	template<class Test> bool PickObjects(int objectList, Test passes);
-	// Makes these Fusion's picked instances, per object type (an empty list picks none of that type). Returns whether any are.
-	using PickedList = std::vector<std::pair<objInfoList*, std::vector<HeaderObject*>>>;
-	bool SetPicked(const PickedList& kept);
-	// "Has this object reached its destination?" The answer for the whole crowd, worked out once per frame and target.
-	struct ReachCache { std::uint64_t tick = ~0ull; int fixedB = 0; int distance = -1; std::size_t agents = 0; std::vector<char> reached; };
-	ReachCache reachCache;
-	const std::vector<char>& ReachedSet(int fixedB, float bx, float by, int distance);
-	bool ReachedDestination(int fixedA, float ax, float ay, float aRadius, int fixedB, float bx, float by, int distance);
-	// The direction an object should take: the answer adjusted for personal space, in the requested format, or the
-	// object's own current direction when there is none (no path, arrived, safe).
-	float SteerDirection(int fixedA, float ax, float ay, float aRadius, int currentDirection, FlowPath::Sample sample, int directions);
-	// All instances of the object type that one instance (by Fixed value) belongs to, as destinations for the "nearest"
-	// expressions; collected once per frame and type. Null if the Fixed value is not an object.
-	const std::vector<FlowPath::Target>* InstancesOf(int fixedValue, int& groupId);
-	struct InstanceList { int key; std::vector<FlowPath::Target> targets; }; // key: the type's oi
-	std::vector<InstanceList> instanceLists; // this frame's lists
-	std::uint64_t instanceListsTick = ~0ull;
-	// Objects told to flee ("Make object flee from object"): Fixed value -> what from, and how
-	// The threats are the instances it was told to flee from (by Fixed value, id), with where they were last seen, so
-	// it keeps fleeing from that spot after one is gone (a mine that disappeared, a grenade that exploded). Other
-	// instances of the same object, such as a mine dropped later somewhere else, don't count until the action is
-	// done again for them.
-	struct FleeState { std::vector<FlowPath::Target> threats; int group = 0; float safeDistance = 0.f, stretch = 1.f; FlowPath::FleeProgress progress; };
-	std::unordered_map<int, FleeState> fleeing;
-	// Objects whose fleeing ended by itself (safe, or as far as they can get): Fixed value -> where it ended. Kept
-	// until they flee again or "Stop fleeing" is used; "has reached its fleeing destination" is true while they stay there.
-	struct FleeEnd { float x, y; };
-	std::unordered_map<int, FleeEnd> fleeReached;
-	// Whether the object is still fleeing (it stops once safe), with the answer for it.
-	bool StillFleeing(int fixedValue, float x, float y, float radius, FlowPath::Sample* answer);
-	FlowPath::Sample AskNearest(int fixedA, int fixedAnyTarget, float& ax, float& ay, float& aRadius, int* currentDirection, int* nearestId);
 
-	// Actions
-	void RebuildMap(int width, int height, int cellSize, int originX, int originY);
-	void RebuildMapToFitFrame(int cellSize);
-	void RemoveAllObstacles();
-	void AddBackdropObstacles(int layer);
-	void AddBackdropObstaclesOldAction(int layer);
+	// Actions (Actions.cpp)
+	// Obstacles
 	void AddObjectsAsObstacles(RunObject* obj);
+	void AddBackdropObstacles(int layer);
 	void RemoveObjectsAsObstacles(RunObject* obj);
-	void AddObjectsToAvoid(RunObject* obj, int padding);
-	void AddPositionToAvoid(int x, int y, int radius);
-	void RemoveObjectsToAvoid(RunObject* obj);
-	void RemoveAllAreasToAvoid();
-	void GivePersonalSpace(RunObject* obj, int minRadius, int maxRadius);
-	void RemoveAllPersonalSpace();
-	void LimitCellsPerFrame(int cells);
-	void RefreshBackdropsInArea(int x, int y, int width, int height, int layer);
-	void RefreshBackdrops(int layer);
-	void SetBackdropPrecision(int precision);
-	void SetPathfinderSizePercent(int percent);
-	void SetLogFile(const TCHAR* path);
-	void DebugSaveMapImage(const TCHAR* path);
-	void DebugSaveOutlineImage(RunObject* obj, const TCHAR* path);
 	void RemoveBackdropObstacles();
-	void RemovePersonalSpace(RunObject* obj);
-	void DebugShowMap(int on);
-	void DebugShowObject(RunObject* obj, int on);
-	void DebugShowAllObjects(int on);
-	void ClearDiagnostics();
-	void SetDestinationPrecision(int cells);
-	void SetMovingTargetUpdate(int frames);
-	void SetMaxChaseDistance(int pixels);
-	void SetCrowdSpreading(int strength);
-	void MakeObjectsFlee(RunObject* obj, RunObject* threat, int safeDistance, float stretch);
-	void StopObjectsFleeing(RunObject* obj);
+	void RemoveAllObstacles();
+	void RefreshBackdrops(int layer);
+	void RefreshBackdropsInArea(int x, int y, int width, int height, int layer);
+	void SetBackdropPrecision(int precision);
+	// Terrain
 	void AddObjectsAsTerrain(RunObject* obj, const TCHAR* name, float multiplier);
 	void AddAreaAsTerrain(int x, int y, int width, int height, const TCHAR* name, float multiplier);
 	void RemoveObjectsFromTerrain(RunObject* obj);
 	void RemoveAllTerrain();
+	// Pathfinder
+	void SetPathfinderSizePercent(int percent);
+	void GivePersonalSpace(RunObject* obj, int minRadius, int maxRadius);
+	void RemovePersonalSpace(RunObject* obj);
+	void RemoveAllPersonalSpace();
+	void MakeObjectsFlee(RunObject* obj, RunObject* threat, int safeDistance, float stretch);
+	void StopObjectsFleeing(RunObject* obj);
+	// Map
+	void RebuildMap(int width, int height, int cellSize, int originX, int originY);
+	void RebuildMapToFitFrame(int cellSize);
+	// Performance
+	void SetDestinationPrecision(int cells);
+	void SetMovingTargetUpdate(int frames);
+	void LimitCellsPerFrame(int cells);
+	void SetMaxChaseDistance(int pixels);
+	void SetCrowdSpreading(int strength);
+	// Pathfinder debug
+	void DebugShowMap(int on);
+	void DebugShowObject(RunObject* obj, int on);
+	void DebugShowAllObjects(int on);
 
-	// Conditions
+	// Conditions (Conditions.cpp)
+	// Obstacles
 	bool PositionIsObstacle(int x, int y);
-	bool PathBetweenObjectsIsClear(int objectListA, int objectListB);
-	bool ObjectReachedDestination(int objectListA, int objectListB, int distance);
-	bool AnyPathBetweenObjectsIsClear(int objectListA, int objectListB);
-	bool AnyObjectReachedDestination(int objectListA, int objectListB, int distance);
-	bool PathBetweenPositionsIsClear(int ax, int ay, int bx, int by, int radius);
-	bool ObjectHasClearPath(int objectListA, int objectListB);
-	bool ObjectHasReached(int objectListA, int objectListB, int distance);
-	bool LineOfSightBetweenPositions(int x1, int y1, int x2, int y2);
-	bool ObjectCanSeeObject(int objectListA, int objectListB, int distance);
-	bool ObjectIsFleeing(int objectList);
-	bool ObjectReachedFleeDestination(int objectList);
+	// Terrain
 	bool ObjectIsOverTerrain(int objectList, const TCHAR* name);
 	bool ObjectIsOverAnyTerrain(int objectList);
+	// Pathfinder: path is clear
+	bool ObjectHasClearPath(int objectListA, int objectListB);
+	bool AllObjectsHaveClearPath(int objectListA, int objectListB);
+	bool PathBetweenPositionsIsClear(int ax, int ay, int bx, int by, int radius);
+	// Pathfinder: destination reached
+	bool ObjectHasReached(int objectListA, int objectListB, int distance);
+	bool AllObjectsHaveReached(int objectListA, int objectListB, int distance);
+	// Pathfinder: fleeing
+	bool ObjectIsFleeing(int objectList);
+	bool ObjectReachedFleeDestination(int objectList);
+	// Pathfinder: line of sight
+	bool ObjectCanSeeObject(int objectListA, int objectListB, int distance);
+	bool LineOfSightBetweenPositions(int x1, int y1, int x2, int y2);
 
-	// Expressions
+	// Expressions (Expressions.cpp)
+	// Obstacles
+	int IsObstacle(float x, float y);
+	int ObstacleCells();
+	// Terrain
+	const TCHAR* TerrainAt(float x, float y);
+	float TerrainCostAt(float x, float y);
+	// Pathfinder: direction
 	float Direction(int fixedA, int fixedB, int directions);
 	float DirectionAt(float ax, float ay, float bx, float by, float radius, int directions);
+	float DirectionToNearest(int fixedA, int fixedAnyTarget, int directions);
+	// Pathfinder: direction when fleeing
+	float FleeingDirection(int fixedA, int directions);
+	// Pathfinder: distance
 	float PathDistance(int fixedA, int fixedB);
 	float PathDistanceAt(float ax, float ay, float bx, float by, float radius);
+	float DistanceToNearest(int fixedA, int fixedAnyTarget);
+	int NearestTarget(int fixedA, int fixedAnyTarget);
+	int HasReached(int fixedA, int fixedB, int distance);
+	// Pathfinder: is path clear
 	int HasPath(int fixedA, int fixedB);
 	int HasPathAt(float ax, float ay, float bx, float by, float radius);
-	int IsObstacle(float x, float y);
+	// Map
 	int MapWidth();
 	int MapHeight();
 	int CellSize();
-	int ObstacleCells();
-	int RememberedDestinations();
-	int HasReached(int fixedA, int fixedB, int distance);
-	const TCHAR* LastError();
-	const TCHAR* LogPath();
-	const TCHAR* Diagnostics();
-	float DirectionToNearest(int fixedA, int fixedAnyTarget, int directions);
-	float DistanceToNearest(int fixedA, int fixedAnyTarget);
-	int NearestTarget(int fixedA, int fixedAnyTarget);
-	float FleeDirection(int fixedA, int fixedThreat, int safeDistance, float stretch, int directions);
-	float FleeDirectionAt(float x, float y, float threatX, float threatY, float radius, int safeDistance, float stretch, int directions);
-	float FleeingDirection(int fixedA, int directions);
-	const TCHAR* TerrainAt(float x, float y);
-	float TerrainCostAt(float x, float y);
 
 	// Runs every tick of Fusion's runtime, can be toggled off and back on
 	REFLAG Handle();

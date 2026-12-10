@@ -21,7 +21,8 @@ jobs:
           g++ -std=c++17 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all test/test_stress.cpp -o /tmp/test_stress && /tmp/test_stress
           g++ -std=c++17 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all test/test_features.cpp -o /tmp/test_features && /tmp/test_features
           g++ -std=c++17 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all test/test_flee.cpp -o /tmp/test_flee && /tmp/test_flee
-          g++ -std=c++17 -O2 test/test_logger.cpp -o /tmp/test_logger && /tmp/test_logger
+          g++ -std=c++17 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all test/test_fuzz.cpp -o /tmp/test_fuzz && /tmp/test_fuzz
+          g++ -std=c++17 -O2 -Wall -Wextra -Wformat=2 test/test_logger.cpp -o /tmp/test_logger && /tmp/test_logger
 
   build:
     runs-on: windows-2022

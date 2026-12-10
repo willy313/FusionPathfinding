@@ -17,103 +17,103 @@
 			[
 				"Obstacles",
 				[
-					5,
+					0,
 					"Add objects as obstacles"
 				],
 				[
-					3,
+					1,
 					"Add backdrops as obstacles"
 				],
 				"Separator",
 				[
-					6,
+					2,
 					"Remove object obstacles"
 				],
 				[
-					21,
+					3,
 					"Remove backdrop obstacles"
 				],
 				[
-					2,
+					4,
 					"Remove all obstacles"
 				],
 				"Separator",
 				[
-					17,
+					5,
 					"Refresh all backdrops"
 				],
 				[
-					16,
+					6,
 					"Refresh backdrops in an area"
 				],
 				"Separator",
 				[
-					18,
+					7,
 					"Set backdrop obstacle precision"
 				]
 			],
 			[
 				"Terrain",
 				[
-					33,
+					8,
 					"Add objects as terrain"
 				],
 				[
-					34,
+					9,
 					"Add area as terrain"
 				],
 				"Separator",
 				[
-					35,
+					10,
 					"Remove objects from terrain"
 				],
 				[
-					36,
+					11,
 					"Remove all terrain"
 				]
 			],
 			[
 				"Pathfinder",
 				[
-					19,
+					12,
 					"Set size of all pathfinder objects"
 				],
 				"Separator",
 				[
-					12,
+					13,
 					"Add personal space to object"
 				],
 				[
-					22,
+					14,
 					"Remove personal space from object"
 				],
 				[
-					13,
+					15,
 					"Remove all personal space"
 				],
 				"Separator",
 				[
-					29,
+					16,
 					"Make object flee from object"
 				],
 				[
-					30,
+					17,
 					"Stop object fleeing"
 				]
 			],
 			[
 				"Map",
 				[
-					1,
+					18,
 					"Map size and detail",
 					true
 				],
 				[
-					0,
+					18,
 					"Rebuild map with a custom size"
 				],
 				[
-					1,
+					19,
 					"Rebuild map to cover the whole frame"
 				]
 			],
@@ -121,55 +121,42 @@
 			[
 				"Performance",
 				[
-					26,
+					20,
 					"Destination precision"
 				],
 				[
-					27,
+					21,
 					"Update moving target every N frames"
 				],
 				[
-					7,
+					22,
 					"Limit path calculations per frame"
 				],
 				[
-					28,
+					23,
 					"Maximum chase distance"
 				],
 				[
-					31,
+					24,
 					"Crowd spreading"
 				]
 			],
 			[
 				"Pathfinder debug",
 				[
-					23,
-					"On screen",
-					true
-				],
-				[
-					23,
+					25,
 					"Show map on screen"
 				],
 				[
-					24,
+					26,
 					"Show object outline on screen"
 				],
 				[
-					32,
+					27,
 					"Show all object outlines on screen"
-				],
-				"Separator",
-				[
-					25,
-					"Clear diagnostics"
-				],
-				[
-					20,
-					"Also write the log to a file"
 				]
-			]
+			],
+			"Separator"
 		],
 		"ConditionMenu": [
 			"Separator",
@@ -183,248 +170,203 @@
 			[
 				"Terrain",
 				[
-					12,
+					1,
 					"Object is over terrain"
 				],
 				[
-					13,
+					2,
 					"Object is over any terrain"
 				]
 			],
 			[
 				"Pathfinder",
 				[
-					6,
+					3,
 					"Path is clear",
 					true
 				],
 				[
-					6,
+					3,
 					"Object has a clear path"
 				],
 				[
-					1,
+					4,
 					"All objects have a clear path"
 				],
 				[
-					2,
+					5,
 					"Path between positions is clear"
 				],
 				"Separator",
 				[
-					7,
+					6,
 					"Destination reached",
 					true
 				],
 				[
-					7,
+					6,
 					"Object has reached its destination"
 				],
 				[
-					3,
+					7,
 					"All objects have reached their destination"
 				],
 				"Separator",
 				[
-					10,
+					8,
 					"Fleeing",
 					true
 				],
 				[
-					10,
+					8,
 					"Object is fleeing"
 				],
 				[
-					11,
+					9,
 					"Object has reached its fleeing destination"
 				],
 				"Separator",
 				[
-					9,
+					10,
 					"Line of sight",
 					true
 				],
 				[
-					9,
+					10,
 					"Object can see object"
 				],
 				[
-					8,
+					11,
 					"There is a line of sight between two positions"
 				]
-			]
+			],
+			"Separator"
 		],
 		"ExpressionMenu": [
 			"Separator",
 			[
 				"Obstacles",
 				[
-					6,
+					0,
 					"Is position inside an obstacle?"
 				],
 				[
-					10,
+					1,
 					"Number of cells covered by obstacles"
 				]
 			],
 			[
 				"Terrain",
 				[
-					22,
+					2,
 					"Terrain name at position"
 				],
 				[
-					23,
+					3,
 					"Terrain cost multiplier at position"
 				]
 			],
 			[
 				"Pathfinder",
 				[
-					0,
+					4,
 					"Direction",
 					true
 				],
 				[
-					0,
+					4,
 					"Direction from object A to object B"
 				],
 				[
-					1,
+					5,
 					"Direction from position A to position B"
 				],
 				[
-					16,
+					6,
 					"Direction to nearest object"
 				],
 				"Separator",
 				[
-					21,
+					7,
 					"Direction when fleeing",
 					true
 				],
 				[
-					21,
+					7,
 					"Direction of a fleeing object"
 				],
 				"Separator",
 				[
-					2,
+					8,
 					"Distance",
 					true
 				],
 				[
-					2,
+					8,
 					"Path distance between objects"
 				],
 				[
-					3,
+					9,
 					"Path distance between positions"
 				],
 				[
-					17,
+					10,
 					"Path distance to nearest object"
 				],
 				[
-					18,
+					11,
 					"Nearest object by path (Fixed value)"
 				],
 				[
-					14,
+					12,
 					"Has the object reached its destination?"
 				],
 				"Separator",
 				[
-					4,
+					13,
 					"Is path clear",
 					true
 				],
 				[
-					4,
+					13,
 					"Is the path between objects clear?"
 				],
 				[
-					5,
+					14,
 					"Is the path between positions clear?"
 				]
 			],
 			[
 				"Map",
 				[
-					7,
+					15,
 					"Resolution of the pathfinding",
 					true
 				],
 				[
-					7,
+					15,
 					"Map width in cells"
 				],
 				[
-					8,
+					16,
 					"Map height in cells"
 				],
 				[
-					9,
+					17,
 					"Cell size in pixels"
 				]
 			],
-			[
-				"Debug",
-				[
-					15,
-					"Diagnostics (state and recent messages)"
-				],
-				[
-					11,
-					"Number of remembered destinations"
-				],
-				[
-					12,
-					"Last error written to the log"
-				],
-				[
-					13,
-					"Path of the log file (empty: none)"
-				]
-			]
+			"Separator"
 		],
 		"Actions": [
 			{
-				"Title": "Rebuild map: %0 x %1 cells of %2 px at (%3, %4) (removes all obstacles)",
+				"Title": "Add %0 as obstacles",
 				"Parameters": [
 					[
-						"Integer",
-						"Map width in cells"
-					],
-					[
-						"Integer",
-						"Map height in cells"
-					],
-					[
-						"Integer",
-						"Cell size in pixels (smaller = more detail, slower)"
-					],
-					[
-						"Integer",
-						"X of the map's top-left corner (usually 0)"
-					],
-					[
-						"Integer",
-						"Y of the map's top-left corner (usually 0)"
+						"Object",
+						"Objects to turn into obstacles (add again after they move)"
 					]
 				]
-			},
-			{
-				"Title": "Rebuild map to cover the whole frame, cells of %0 px (removes all obstacles)",
-				"Parameters": [
-					[
-						"Integer",
-						"Cell size in pixels (smaller = more detail, slower)"
-					]
-				]
-			},
-			{
-				"Title": "Remove all obstacles"
 			},
 			{
 				"Title": "Add backdrops on layer %0 as obstacles",
@@ -432,24 +374,6 @@
 					[
 						"Integer",
 						"Layer (1 = first layer, -1 = all layers)"
-					]
-				]
-			},
-			{
-				"Title": "Add Fusion obstacles on layer %0 to the map (removed action, does nothing)",
-				"Parameters": [
-					[
-						"Integer",
-						"Layer (1 = first layer, -1 = all layers)"
-					]
-				]
-			},
-			{
-				"Title": "Add %0 as obstacles",
-				"Parameters": [
-					[
-						"Object",
-						"Objects to turn into obstacles (add again after they move)"
 					]
 				]
 			},
@@ -463,95 +387,17 @@
 				]
 			},
 			{
-				"Title": "Limit path calculations to %0 cells per frame (0 = no limit)",
+				"Title": "Remove all backdrop obstacles (object obstacles stay)"
+			},
+			{
+				"Title": "Remove all obstacles"
+			},
+			{
+				"Title": "Refresh backdrop obstacles on layer %0",
 				"Parameters": [
 					[
 						"Integer",
-						"Cells per frame (0 = no limit; try 20000 if the game stutters)"
-					]
-				]
-			},
-			{
-				"Title": "Add %0 as areas to avoid, padding %1 px (removed action, does nothing)",
-				"Parameters": [
-					[
-						"Object",
-						"Objects to avoid (add again after they move)"
-					],
-					[
-						"Integer",
-						"Padding in pixels around the area to avoid"
-					]
-				]
-			},
-			{
-				"Title": "Add position (%0, %1) as an area to avoid, radius %2 px (removed action, does nothing)",
-				"Parameters": [
-					[
-						"Integer",
-						"X position of the area"
-					],
-					[
-						"Integer",
-						"Y position of the area"
-					],
-					[
-						"Integer",
-						"Radius of the area to avoid in pixels"
-					]
-				]
-			},
-			{
-				"Title": "Remove %0 from the terrain (old action)",
-				"Parameters": [
-					[
-						"Object",
-						"Objects to stop avoiding"
-					]
-				]
-			},
-			{
-				"Title": "Remove all terrain (old action)"
-			},
-			{
-				"Title": "Give all %0 personal space, radius %1 to %2 px (0 = automatic)",
-				"Parameters": [
-					[
-						"Object",
-						"Objects that keep their distance from each other"
-					],
-					[
-						"Integer",
-						"Minimum radius in px, when crowded or stuck (0 = same as maximum)"
-					],
-					[
-						"Integer",
-						"Maximum radius in px, kept when there is room (0 = automatic)"
-					]
-				]
-			},
-			{
-				"Title": "Remove personal space from all objects"
-			},
-			{
-				"Title": "Debug: save an image of the map (obstacles and areas to avoid) to %0",
-				"Parameters": [
-					[
-						"Text",
-						"PNG file name, e.g. map.png"
-					]
-				]
-			},
-			{
-				"Title": "Debug: save an image of the outline of %0 to %1",
-				"Parameters": [
-					[
-						"Object",
-						"Objects whose outline to show"
-					],
-					[
-						"Text",
-						"PNG file name, e.g. boundary.png"
+						"Layer (1 = first layer, -1 = all layers)"
 					]
 				]
 			},
@@ -581,150 +427,11 @@
 				]
 			},
 			{
-				"Title": "Refresh backdrop obstacles on layer %0",
-				"Parameters": [
-					[
-						"Integer",
-						"Layer (1 = first layer, -1 = all layers)"
-					]
-				]
-			},
-			{
 				"Title": "Set backdrop obstacle precision to %0 (use before adding or refreshing backdrops)",
 				"Parameters": [
 					[
 						"Integer",
 						"0 = safe (narrow gaps may close), 1 = close (gaps keep their width)"
-					]
-				]
-			},
-			{
-				"Title": "Set size of all pathfinder objects to %0 percent of their own size",
-				"Parameters": [
-					[
-						"Integer",
-						"Percent (100 = own size; lower fits through narrower gaps)"
-					]
-				]
-			},
-			{
-				"Title": "Also write the log to the file %0",
-				"Parameters": [
-					[
-						"Text",
-						"File name or path of the log file (e.g. Appdir$ + \"pathfinder.log\")"
-					]
-				]
-			},
-			{
-				"Title": "Remove all backdrop obstacles (object obstacles stay)"
-			},
-			{
-				"Title": "Remove personal space from all %0",
-				"Parameters": [
-					[
-						"Object",
-						"Objects that stop keeping their distance"
-					]
-				]
-			},
-			{
-				"Title": "Debug: show the map on screen: %0",
-				"Parameters": [
-					[
-						"Integer",
-						"1 = show, 0 = hide"
-					]
-				]
-			},
-			{
-				"Title": "Debug: show the outline of %0 on screen: %1",
-				"Parameters": [
-					[
-						"Object",
-						"Objects whose outline to show"
-					],
-					[
-						"Integer",
-						"1 = show, 0 = hide"
-					]
-				]
-			},
-			{
-				"Title": "Debug: clear the diagnostics"
-			},
-			{
-				"Title": "Set destination precision to %0 cells",
-				"Parameters": [
-					[
-						"Integer",
-						"Cells (1 = most exact; try 2 to 4 on large maps)"
-					]
-				]
-			},
-			{
-				"Title": "Update moving targets every %0 frames",
-				"Parameters": [
-					[
-						"Integer",
-						"Frames (1 = every frame; try 2 to 5 for fast targets)"
-					]
-				]
-			},
-			{
-				"Title": "Set maximum chase distance to %0 px (0 = no limit)",
-				"Parameters": [
-					[
-						"Integer",
-						"Distance by path in pixels (0 = no limit)"
-					]
-				]
-			},
-			{
-				"Title": "Make %0 flee from %1 (safe distance %2 px, stretch %3)",
-				"Parameters": [
-					[
-						"Object",
-						"Objects that flee"
-					],
-					[
-						"Object",
-						"The threat (all its instances count)"
-					],
-					[
-						"Integer",
-						"Safe distance by path in pixels (0 = as far away as possible)"
-					],
-					[
-						"Float",
-						"Stretch (1 = straight away; 1.5 to 2 = may slip past the threat)"
-					]
-				]
-			},
-			{
-				"Title": "Stop %0 fleeing",
-				"Parameters": [
-					[
-						"Object",
-						"Objects that should stop fleeing"
-					]
-				]
-			},
-			{
-				"Title": "Set crowd spreading to %0 (0 = off, 1 to 10)",
-				"Parameters": [
-					[
-						"Integer",
-						"Strength (0 = off, 1 to 10; 6 = default)"
-					]
-				]
-			},
-			{
-				"Title": "Debug: show all object outlines on screen: %0",
-				"Parameters": [
-					[
-						"Integer",
-						"1 = show, 0 = hide"
 					]
 				]
 			},
@@ -785,6 +492,184 @@
 			},
 			{
 				"Title": "Remove all terrain"
+			},
+			{
+				"Title": "Set size of all pathfinder objects to %0 percent of their own size",
+				"Parameters": [
+					[
+						"Integer",
+						"Percent (100 = own size; lower fits through narrower gaps)"
+					]
+				]
+			},
+			{
+				"Title": "Give all %0 personal space, radius %1 to %2 px (0 = automatic)",
+				"Parameters": [
+					[
+						"Object",
+						"Objects that keep their distance from each other"
+					],
+					[
+						"Integer",
+						"Minimum radius in px, when crowded or stuck (0 = same as maximum)"
+					],
+					[
+						"Integer",
+						"Maximum radius in px, kept when there is room (0 = automatic)"
+					]
+				]
+			},
+			{
+				"Title": "Remove personal space from all %0",
+				"Parameters": [
+					[
+						"Object",
+						"Objects that stop keeping their distance"
+					]
+				]
+			},
+			{
+				"Title": "Remove personal space from all objects"
+			},
+			{
+				"Title": "Make %0 flee from %1 (safe distance %2 px, stretch %3)",
+				"Parameters": [
+					[
+						"Object",
+						"Objects that flee"
+					],
+					[
+						"Object",
+						"The threat (all its instances count)"
+					],
+					[
+						"Integer",
+						"Safe distance by path in pixels (0 = as far away as possible)"
+					],
+					[
+						"Float",
+						"Stretch (1 = straight away; 1.5 to 2 = may slip past the threat)"
+					]
+				]
+			},
+			{
+				"Title": "Stop %0 fleeing",
+				"Parameters": [
+					[
+						"Object",
+						"Objects that should stop fleeing"
+					]
+				]
+			},
+			{
+				"Title": "Rebuild map: %0 x %1 cells of %2 px at (%3, %4) (removes all obstacles)",
+				"Parameters": [
+					[
+						"Integer",
+						"Map width in cells"
+					],
+					[
+						"Integer",
+						"Map height in cells"
+					],
+					[
+						"Integer",
+						"Cell size in pixels (smaller = more detail, slower)"
+					],
+					[
+						"Integer",
+						"X of the map's top-left corner (usually 0)"
+					],
+					[
+						"Integer",
+						"Y of the map's top-left corner (usually 0)"
+					]
+				]
+			},
+			{
+				"Title": "Rebuild map to cover the whole frame, cells of %0 px (removes all obstacles)",
+				"Parameters": [
+					[
+						"Integer",
+						"Cell size in pixels (smaller = more detail, slower)"
+					]
+				]
+			},
+			{
+				"Title": "Set destination precision to %0 cells",
+				"Parameters": [
+					[
+						"Integer",
+						"Cells (1 = most exact; try 2 to 4 on large maps)"
+					]
+				]
+			},
+			{
+				"Title": "Update moving targets every %0 frames",
+				"Parameters": [
+					[
+						"Integer",
+						"Frames (1 = every frame; try 2 to 5 for fast targets)"
+					]
+				]
+			},
+			{
+				"Title": "Limit path calculations to %0 cells per frame (0 = no limit)",
+				"Parameters": [
+					[
+						"Integer",
+						"Cells per frame (0 = no limit; try 20000 if the game stutters)"
+					]
+				]
+			},
+			{
+				"Title": "Set maximum chase distance to %0 px (0 = no limit)",
+				"Parameters": [
+					[
+						"Integer",
+						"Distance by path in pixels (0 = no limit)"
+					]
+				]
+			},
+			{
+				"Title": "Set crowd spreading to %0 (0 = off, 1 to 10)",
+				"Parameters": [
+					[
+						"Integer",
+						"Strength (0 = off, 1 to 10; 6 = default)"
+					]
+				]
+			},
+			{
+				"Title": "Debug: show the map on screen: %0",
+				"Parameters": [
+					[
+						"Integer",
+						"1 = show, 0 = hide"
+					]
+				]
+			},
+			{
+				"Title": "Debug: show the outline of %0 on screen: %1",
+				"Parameters": [
+					[
+						"Object",
+						"Objects whose outline to show"
+					],
+					[
+						"Integer",
+						"1 = show, 0 = hide"
+					]
+				]
+			},
+			{
+				"Title": "Debug: show all object outlines on screen: %0",
+				"Parameters": [
+					[
+						"Integer",
+						"1 = show, 0 = hide"
+					]
+				]
 			}
 		],
 		"Conditions": [
@@ -799,6 +684,44 @@
 					[
 						"Integer",
 						"Y position in pixels"
+					]
+				]
+			},
+			{
+				"Title": "%o : %0 is over terrain %1",
+				"Triggered": false,
+				"Parameters": [
+					[
+						"Object",
+						"Objects to check (their hotspot)"
+					],
+					[
+						"Text",
+						"Terrain name (upper or lower case does not matter)"
+					]
+				]
+			},
+			{
+				"Title": "%o : %0 is over any terrain",
+				"Triggered": false,
+				"Parameters": [
+					[
+						"Object",
+						"Objects to check (their hotspot)"
+					]
+				]
+			},
+			{
+				"Title": "%o : %0 has a clear path to %1",
+				"Triggered": false,
+				"Parameters": [
+					[
+						"Object",
+						"Objects that want to reach the target"
+					],
+					[
+						"Object",
+						"The target object"
 					]
 				]
 			},
@@ -843,70 +766,6 @@
 				]
 			},
 			{
-				"Title": "%o : All of %0 have reached %1 (within %2 px)",
-				"Triggered": false,
-				"Parameters": [
-					[
-						"Object",
-						"Objects heading for the target"
-					],
-					[
-						"Object",
-						"The target object"
-					],
-					[
-						"Integer",
-						"Distance in pixels that counts as reached"
-					]
-				]
-			},
-			{
-				"Title": "%o : At least one of %0 has reached %1 (within %2 px)",
-				"Triggered": false,
-				"Parameters": [
-					[
-						"Object",
-						"Objects heading for the target"
-					],
-					[
-						"Object",
-						"The target object"
-					],
-					[
-						"Integer",
-						"Distance in pixels that counts as reached"
-					]
-				]
-			},
-			{
-				"Title": "%o : At least one of %0 has a clear path to %1",
-				"Triggered": false,
-				"Parameters": [
-					[
-						"Object",
-						"Objects that want to reach the target"
-					],
-					[
-						"Object",
-						"The target object"
-					]
-				]
-			},
-			{
-				"Title": "%o : %0 has a clear path to %1",
-				"Triggered": false,
-				"Parameters": [
-					[
-						"Object",
-						"Objects that want to reach the target"
-					],
-					[
-						"Object",
-						"The target object"
-					]
-				]
-			},
-			{
 				"Title": "%o : %0 has reached %1 (within %2 px)",
 				"Triggered": false,
 				"Parameters": [
@@ -925,42 +784,20 @@
 				]
 			},
 			{
-				"Title": "There is a line of sight between (%0, %1) and (%2, %3)",
-				"Triggered": false,
-				"Parameters": [
-					[
-						"Integer",
-						"X of the first position"
-					],
-					[
-						"Integer",
-						"Y of the first position"
-					],
-					[
-						"Integer",
-						"X of the second position"
-					],
-					[
-						"Integer",
-						"Y of the second position"
-					]
-				]
-			},
-			{
-				"Title": "%o : %0 can see %1 (within %2 px)",
+				"Title": "%o : All of %0 have reached %1 (within %2 px)",
 				"Triggered": false,
 				"Parameters": [
 					[
 						"Object",
-						"Objects that look"
+						"Objects heading for the target"
 					],
 					[
 						"Object",
-						"Objects to look for"
+						"The target object"
 					],
 					[
 						"Integer",
-						"Distance in pixels (0 = any distance)"
+						"Distance in pixels that counts as reached"
 					]
 				]
 			},
@@ -985,31 +822,93 @@
 				]
 			},
 			{
-				"Title": "%o : %0 is over terrain %1",
+				"Title": "%o : %0 can see %1 (within %2 px)",
 				"Triggered": false,
 				"Parameters": [
 					[
 						"Object",
-						"Objects to check (their hotspot)"
+						"Objects that look"
 					],
 					[
-						"Text",
-						"Terrain name (upper or lower case does not matter)"
+						"Object",
+						"Objects to look for"
+					],
+					[
+						"Integer",
+						"Distance in pixels (0 = any distance)"
 					]
 				]
 			},
 			{
-				"Title": "%o : %0 is over any terrain",
+				"Title": "There is a line of sight between (%0, %1) and (%2, %3)",
 				"Triggered": false,
 				"Parameters": [
 					[
-						"Object",
-						"Objects to check (their hotspot)"
+						"Integer",
+						"X of the first position"
+					],
+					[
+						"Integer",
+						"Y of the first position"
+					],
+					[
+						"Integer",
+						"X of the second position"
+					],
+					[
+						"Integer",
+						"Y of the second position"
 					]
 				]
 			}
 		],
 		"Expressions": [
+			{
+				"Title": "IsObstacle(",
+				"Returns": "Integer",
+				"Parameters": [
+					[
+						"Float",
+						"X position"
+					],
+					[
+						"Float",
+						"Y position"
+					]
+				]
+			},
+			{
+				"Title": "ObstacleCells(",
+				"Returns": "Integer"
+			},
+			{
+				"Title": "TerrainAt$(",
+				"Returns": "Text",
+				"Parameters": [
+					[
+						"Float",
+						"X position"
+					],
+					[
+						"Float",
+						"Y position"
+					]
+				]
+			},
+			{
+				"Title": "TerrainCostAt(",
+				"Returns": "Float",
+				"Parameters": [
+					[
+						"Float",
+						"X position"
+					],
+					[
+						"Float",
+						"Y position"
+					]
+				]
+			},
 			{
 				"Title": "Direction(",
 				"Returns": "Float",
@@ -1059,6 +958,38 @@
 				]
 			},
 			{
+				"Title": "DirectionToNearest(",
+				"Returns": "Float",
+				"Parameters": [
+					[
+						"Integer",
+						"Fixed value of the object that wants to move"
+					],
+					[
+						"Integer",
+						"Fixed value of any instance of the objects to look for (all count)"
+					],
+					[
+						"Integer",
+						"Directions (4, 8, 16, 32 or 360)"
+					]
+				]
+			},
+			{
+				"Title": "FleeingDirection(",
+				"Returns": "Float",
+				"Parameters": [
+					[
+						"Integer",
+						"Fixed value of the object that flees"
+					],
+					[
+						"Integer",
+						"Directions (4, 8, 16, 32 or 360)"
+					]
+				]
+			},
+			{
 				"Title": "PathDistance(",
 				"Returns": "Float",
 				"Parameters": [
@@ -1095,6 +1026,52 @@
 					[
 						"Float",
 						"Radius of the moving object"
+					]
+				]
+			},
+			{
+				"Title": "DistanceToNearest(",
+				"Returns": "Float",
+				"Parameters": [
+					[
+						"Integer",
+						"Fixed value of the object that wants to move"
+					],
+					[
+						"Integer",
+						"Fixed value of any instance of the objects to look for (all count)"
+					]
+				]
+			},
+			{
+				"Title": "NearestTarget(",
+				"Returns": "Integer",
+				"Parameters": [
+					[
+						"Integer",
+						"Fixed value of the object that wants to move"
+					],
+					[
+						"Integer",
+						"Fixed value of any instance of the objects to look for (all count)"
+					]
+				]
+			},
+			{
+				"Title": "HasReached(",
+				"Returns": "Integer",
+				"Parameters": [
+					[
+						"Integer",
+						"Fixed value of the object that wants to move"
+					],
+					[
+						"Integer",
+						"Fixed value of the object to move toward"
+					],
+					[
+						"Integer",
+						"Distance in pixels that counts as reached"
 					]
 				]
 			},
@@ -1139,20 +1116,6 @@
 				]
 			},
 			{
-				"Title": "IsObstacle(",
-				"Returns": "Integer",
-				"Parameters": [
-					[
-						"Float",
-						"X position"
-					],
-					[
-						"Float",
-						"Y position"
-					]
-				]
-			},
-			{
 				"Title": "MapWidth(",
 				"Returns": "Integer"
 			},
@@ -1163,196 +1126,6 @@
 			{
 				"Title": "CellSize(",
 				"Returns": "Integer"
-			},
-			{
-				"Title": "ObstacleCells(",
-				"Returns": "Integer"
-			},
-			{
-				"Title": "RememberedDestinations(",
-				"Returns": "Integer"
-			},
-			{
-				"Title": "LastError$(",
-				"Returns": "Text"
-			},
-			{
-				"Title": "LogPath$(",
-				"Returns": "Text"
-			},
-			{
-				"Title": "HasReached(",
-				"Returns": "Integer",
-				"Parameters": [
-					[
-						"Integer",
-						"Fixed value of the object that wants to move"
-					],
-					[
-						"Integer",
-						"Fixed value of the object to move toward"
-					],
-					[
-						"Integer",
-						"Distance in pixels that counts as reached"
-					]
-				]
-			},
-			{
-				"Title": "Diagnostics$(",
-				"Returns": "Text"
-			},
-			{
-				"Title": "DirectionToNearest(",
-				"Returns": "Float",
-				"Parameters": [
-					[
-						"Integer",
-						"Fixed value of the object that wants to move"
-					],
-					[
-						"Integer",
-						"Fixed value of any instance of the objects to look for (all count)"
-					],
-					[
-						"Integer",
-						"Directions (4, 8, 16, 32 or 360)"
-					]
-				]
-			},
-			{
-				"Title": "DistanceToNearest(",
-				"Returns": "Float",
-				"Parameters": [
-					[
-						"Integer",
-						"Fixed value of the object that wants to move"
-					],
-					[
-						"Integer",
-						"Fixed value of any instance of the objects to look for (all count)"
-					]
-				]
-			},
-			{
-				"Title": "NearestTarget(",
-				"Returns": "Integer",
-				"Parameters": [
-					[
-						"Integer",
-						"Fixed value of the object that wants to move"
-					],
-					[
-						"Integer",
-						"Fixed value of any instance of the objects to look for (all count)"
-					]
-				]
-			},
-			{
-				"Title": "FleeDirection(",
-				"Returns": "Float",
-				"Parameters": [
-					[
-						"Integer",
-						"Fixed value of the object that flees"
-					],
-					[
-						"Integer",
-						"Fixed value of the threat"
-					],
-					[
-						"Integer",
-						"Safe distance by path in pixels (0 = as far away as possible)"
-					],
-					[
-						"Float",
-						"Stretch (1 = straight away; 1.5 to 2 = may slip past the threat)"
-					],
-					[
-						"Integer",
-						"Directions (4, 8, 16, 32 or 360)"
-					]
-				]
-			},
-			{
-				"Title": "FleeDirectionAt(",
-				"Returns": "Float",
-				"Parameters": [
-					[
-						"Float",
-						"X of the object that flees"
-					],
-					[
-						"Float",
-						"Y of the object that flees"
-					],
-					[
-						"Float",
-						"X of the threat"
-					],
-					[
-						"Float",
-						"Y of the threat"
-					],
-					[
-						"Float",
-						"Radius of the object that flees"
-					],
-					[
-						"Integer",
-						"Safe distance by path in pixels (0 = as far away as possible)"
-					],
-					[
-						"Float",
-						"Stretch (1 = straight away; 1.5 to 2 = may slip past the threat)"
-					],
-					[
-						"Integer",
-						"Directions (4, 8, 16, 32 or 360)"
-					]
-				]
-			},
-			{
-				"Title": "FleeingDirection(",
-				"Returns": "Float",
-				"Parameters": [
-					[
-						"Integer",
-						"Fixed value of the object that flees"
-					],
-					[
-						"Integer",
-						"Directions (4, 8, 16, 32 or 360)"
-					]
-				]
-			},
-			{
-				"Title": "TerrainAt$(",
-				"Returns": "Text",
-				"Parameters": [
-					[
-						"Float",
-						"X position"
-					],
-					[
-						"Float",
-						"Y position"
-					]
-				]
-			},
-			{
-				"Title": "TerrainCostAt(",
-				"Returns": "Float",
-				"Parameters": [
-					[
-						"Float",
-						"X position"
-					],
-					[
-						"Float",
-						"Y position"
-					]
-				]
 			}
 		],
 		"Properties": [
@@ -1407,7 +1180,7 @@
 			},
 			{
 				"Title": "Limit path calculations (cells per frame, 0 = no limit)",
-				"Info": "Only needed on big maps. Working out a path goes through every cell of the map once, and each target and each object size needs a path of its own. This sets how many cells may be worked through per frame, so a long calculation is spread over a few frames instead of causing a stutter; objects keep their previous path until the new one is ready. A 1920 x 1080 frame with 16 px cells has only about 8,000 cells, which takes well under a millisecond, so it needs no limit. On a big map, start with about a quarter of its cells (Diagnostics$ shows the map size): a new path then takes up to 4 frames. 0 = no limit.",
+				"Info": "Only needed on big maps. Working out a path goes through every cell of the map once, and each target and each object size needs a path of its own. This sets how many cells may be worked through per frame, so a long calculation is spread over a few frames instead of causing a stutter; objects keep their previous path until the new one is ready. A 1920 x 1080 frame with 16 px cells has only about 8,000 cells, which takes well under a millisecond, so it needs no limit. On a big map, start with about a quarter of its cells (MapWidth x MapHeight is the number of cells): a new path then takes up to 4 frames. 0 = no limit.",
 				"Type": "Editbox Number",
 				"DefaultState": 0,
 				"Minimum": 0,

@@ -76,6 +76,7 @@ namespace FlowPath
 		// at the most would already be far too slow).
 		static constexpr int MaxSide = 65535;
 		static constexpr long long MaxCells = 16LL << 20;
+		static constexpr float MaxOrigin = 1.0e6f; // how far the map's corner may be from the frame's (pixels)
 		static constexpr float WallCost = 6.f;  // extra cost multiplier at the edge of a mover's body near walls
 		static constexpr float MinTerrain = 0.1f, MaxTerrain = 100.f; // the terrain multipliers allowed
 
@@ -100,8 +101,10 @@ namespace FlowPath
 			width = (std::min)((std::max)(w, 1), MaxSide);
 			height = (std::min)((std::max)(h, 1), MaxSide);
 			if ((long long)width * height > MaxCells) height = (int)(MaxCells / width);
-			originX = SafeCoordinate(ox);
-			originY = SafeCoordinate(oy);
+			// The map's corner, within a million pixels of the frame's: floats are exact to a pixel only that far
+			// (at a billion they are 64 px apart, and positions would land in the wrong cells)
+			originX = (std::min)((std::max)(SafeCoordinate(ox), -MaxOrigin), MaxOrigin);
+			originY = (std::min)((std::max)(SafeCoordinate(oy), -MaxOrigin), MaxOrigin);
 			const std::size_t n = CellCount();
 			objectCount.assign(n, 0);
 			backdrop.assign(n, 0);
@@ -111,6 +114,7 @@ namespace FlowPath
 			terrainCost.clear();
 			terrainType.clear();
 			obstaclesChanged = terrainChanged = false;
+			obstacleCount = 0;
 			costCache.clear();
 			++version;
 		}
@@ -125,6 +129,8 @@ namespace FlowPath
 		CellRect AllCells() const { CellRect r; r.cx0 = 0; r.cy0 = 0; r.cx1 = width - 1; r.cy1 = height - 1; return r; }
 		// Cells outside the map count as obstacles.
 		bool IsObstacle(int cx, int cy) const { return !InBounds(cx, cy) || obstacle[Index(cx, cy)] != 0; }
+		// How many cells hold an obstacle (up to date after Refresh()).
+		int ObstacleCount() const { return obstacleCount; }
 
 		// ---- What a mover of a given radius (pixels from its hotspot to its farthest edge) sees ----
 		// Its body does not fit: the cell is an obstacle, or closer than the radius to one.
@@ -164,13 +170,19 @@ namespace FlowPath
 		float CostFor(int idx, float radius) const { return (1.f + WallExtraFor(idx, radius)) * TerrainCostFor(idx); }
 
 		// The cost of every cell for a mover of this radius (Inf = it cannot go there). Shared by all paths for that
-		// size; made on first use after each change.
+		// size; made on first use after each change. A few are kept for sizes no path uses at the moment (up to 8, and
+		// no more than about 16 MB of them); the rest are let go, so objects that change size all the time do not pile
+		// them up (each is 4 bytes per cell).
 		std::shared_ptr<const std::vector<float>> CostMap(float radius) const
 		{
 			if (costCacheVersion != version) { costCache.clear(); costCacheVersion = version; }
 			const long key = std::lround(radius * 8.f);
 			const auto it = costCache.find(key);
 			if (it != costCache.end()) return it->second;
+			const std::size_t keep = (std::max)((std::size_t)1, (std::min)((std::size_t)8, (std::size_t)(16u << 20) / (CellCount() * 4 + 1)));
+			if (costCache.size() >= keep)
+				for (auto c = costCache.begin(); c != costCache.end();)
+					c = c->second.use_count() == 1 ? costCache.erase(c) : std::next(c); // (only the cache holds it)
 			const std::size_t n = CellCount();
 			auto costs = std::make_shared<std::vector<float>>(n);
 			for (std::size_t i = 0; i < n; ++i) (*costs)[i] = BlockedFor((int)i, radius) ? Inf : CostFor((int)i, radius);
@@ -300,6 +312,7 @@ namespace FlowPath
 		mutable std::unordered_map<long, std::shared_ptr<const std::vector<float>>> costCache; // radius * 8 -> cost map
 		mutable std::uint32_t costCacheVersion = 0;
 		bool obstaclesChanged = false, terrainChanged = false;
+		int obstacleCount = 0;
 		int nextAreaKey = -1000;
 		std::uint64_t terrainOrder = 0;
 		std::vector<std::string> terrainNames; // terrain number n is terrainNames[n - 1]
@@ -319,15 +332,18 @@ namespace FlowPath
 		bool RebuildObstacles()
 		{
 			const std::size_t n = CellCount();
-			bool changed = false, any = false;
+			bool changed = false;
+			int count = 0;
 			for (std::size_t i = 0; i < n; ++i)
 			{
 				const std::uint8_t o = (backdrop[i] || objectCount[i] > 0) ? 1 : 0;
 				changed |= o != obstacle[i];
 				obstacle[i] = o;
-				any |= o != 0;
+				count += o;
 			}
+			obstacleCount = count;
 			if (!changed) return false;
+			const bool any = count > 0;
 
 			// Two-pass chamfer distance transform (in cells, centre to centre).
 			std::vector<float> d(n, Inf);
