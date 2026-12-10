@@ -175,6 +175,18 @@ REFLAG Extension::Handle()
 		readBackdropsOnStart = false;
 		ReadBackdrops(-1, sys.map.AllCells(), false);
 	}
+	// Backdrop refreshes asked for in the last two frames, read again now that Fusion has added what was pasted
+	if (!laterRefreshes.empty())
+	{
+		const std::vector<LaterRefresh> todo = laterRefreshes;
+		laterRefreshes.clear();
+		for (LaterRefresh r : todo)
+		{
+			ReadBackdrops(r.fusionLayer, r.all ? sys.map.AllCells() : sys.map.RectToCells(r.x0, r.y0, r.x1, r.y1), true);
+			if (--r.framesLeft > 0)
+				laterRefreshes.push_back(r);
+		}
+	}
 	ForgetDestroyedObjects();
 	// Objects with personal space: note where everybody is this frame
 	if (!avoidGroups.empty())

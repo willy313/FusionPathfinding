@@ -43,7 +43,7 @@ For custom movements (Mover with an angle, physics, your own speed code) use `36
 | Add backdrops as obstacles (layer) | Backdrops whose obstacle type is Obstacle. Layer 1 is the first layer, -1 = all layers. Also available as the property "Add backdrops as obstacles on start" (all layers) |
 | Add objects as obstacles | Active objects, by their current position and size. Add them again after they move. Removing is exact, even where objects overlap. Destroyed objects are removed from the obstacles automatically |
 | Remove object obstacles / Remove backdrop obstacles / Remove all obstacles | Take them away again. Removing backdrop obstacles leaves object obstacles in place, and the other way round |
-| Refresh all backdrops (layer) / Refresh backdrops in an area | Only needed when backdrops change while the game runs (pasted backdrops, destructible walls): reads them again |
+| Refresh all backdrops (layer) / Refresh backdrops in an area | Only needed when backdrops change while the game runs (pasted backdrops, destructible walls): reads them again. Fusion only turns an image pasted into the background into an obstacle after the events have run, so the extension reads the area again on the next two frames as well: the refresh may come before or after the paste in the same event, and the new wall is there from the next frame |
 | Set backdrop obstacle precision | 0 (default) = safe: a cell touching a backdrop at all is blocked, so narrow gaps may close. 1 = close: only the middle of the cell counts, so gaps keep closer to their real width. Use it **before** adding or refreshing backdrops |
 
 Layers are counted from 1, as in Fusion's layer list. Layer numbers are untested in this version: if the wrong layer is used, please report it.

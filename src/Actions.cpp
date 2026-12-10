@@ -35,6 +35,7 @@ void Extension::NewMap(int width, int height, int cellSize, int originX, int ori
 	WarnMapSize(width, height, cellSize, action);
 	objectObstacles.clear();
 	backdropLayers.clear();
+	laterRefreshes.clear();
 }
 
 // After the map got a new size: says so if the cell size had to be raised, or if only a few paths fit in memory.
@@ -264,7 +265,9 @@ void Extension::RemoveAllObstacles()
 void Extension::RefreshBackdrops(int layer)
 {
 	FP_TRY
-	ReadBackdrops(FusionLayer(layer, "Refresh all backdrops"), sys.map.AllCells(), true);
+	const int fusionLayer = FusionLayer(layer, "Refresh all backdrops");
+	ReadBackdrops(fusionLayer, sys.map.AllCells(), true);
+	RefreshAgain(fusionLayer, true, 0.f, 0.f, 0.f, 0.f);
 	FP_CATCH_VOID("RefreshBackdrops")
 }
 
@@ -283,8 +286,32 @@ void Extension::RefreshBackdropsInArea(int x, int y, int width, int height, int 
 		FlowLog::Warn("RefreshOutside", "Refresh backdrops in an area: (%d, %d) %d x %d px is outside the map", x, y, width, height);
 		return;
 	}
-	ReadBackdrops(FusionLayer(layer, "Refresh backdrops in an area"), cells, true);
+	const int fusionLayer = FusionLayer(layer, "Refresh backdrops in an area");
+	ReadBackdrops(fusionLayer, cells, true);
+	RefreshAgain(fusionLayer, false, (float)x, (float)y, (float)x + (float)width, (float)y + (float)height);
 	FP_CATCH_VOID("RefreshBackdropsInArea")
+}
+
+// Reads the backdrops again on each of the next two frames (Handle): an image pasted into the background in the same
+// event only becomes an obstacle in Fusion after the events have run, whichever comes first in the event. Reading an
+// area that has not changed again costs only the reading: the paths are worked out again only if something changed.
+void Extension::RefreshAgain(int fusionLayer, bool all, float x0, float y0, float x1, float y1)
+{
+	for (LaterRefresh& r : laterRefreshes)
+		if (r.fusionLayer == fusionLayer && r.all == all && (all || (r.x0 == x0 && r.y0 == y0 && r.x1 == x1 && r.y1 == y1)))
+		{
+			r.framesLeft = 2; // (already waiting: wait from now)
+			return;
+		}
+	// Very many areas at once (a refresh for every tile of a level): read the whole of that layer instead
+	if (!all && laterRefreshes.size() >= 256)
+	{
+		laterRefreshes.erase(std::remove_if(laterRefreshes.begin(), laterRefreshes.end(),
+			[fusionLayer](const LaterRefresh& r) { return r.fusionLayer == fusionLayer; }), laterRefreshes.end());
+		laterRefreshes.push_back({ fusionLayer, true, 0.f, 0.f, 0.f, 0.f, 2 });
+		return;
+	}
+	laterRefreshes.push_back({ fusionLayer, all, x0, y0, x1, y1, 2 });
 }
 
 void Extension::SetBackdropPrecision(int precision)

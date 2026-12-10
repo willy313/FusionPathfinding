@@ -89,6 +89,11 @@ public:
 	// their rectangle when added (frame pixels), so they can be added again at another cell size.
 	struct ObjectObstacle { FlowPath::CellRect cells; float left, top, right, bottom; };
 	std::unordered_map<int, ObjectObstacle> objectObstacles;
+	// Backdrop refreshes to do again on the next frames: Fusion adds an image pasted into the background to its
+	// obstacles only after the events have run, so a refresh in the same event as the paste would miss it (see Handle)
+	struct LaterRefresh { int fusionLayer; bool all; float x0, y0, x1, y1; int framesLeft; };
+	std::vector<LaterRefresh> laterRefreshes;
+	void RefreshAgain(int fusionLayer, bool all, float x0, float y0, float x1, float y1);
 	// The Fusion layers backdrops were read from (-1 = all), so they can be read again at another cell size (a layer
 	// only refreshed in an area counts too: at another cell size it is read in full)
 	std::vector<int> backdropLayers;
