@@ -58,6 +58,9 @@ static void Run(unsigned seed, int frames, double& slowest)
 {
 	Rng r(seed);
 	System s;
+	// Half the games with a memory budget far too small for what they ask, so paths are dropped and worked out
+	// again all the time (in the extension the budget is 64 MB, on maps up to 64 times this size)
+	if (r.Chance(50)) s.memoryBudget = (std::size_t)r.Int(64, 1024) << 10;
 	auto newMap = [&] {
 		const int w = r.Chance(5) ? r.Int(-3, 1) : r.Int(1, 90), h = r.Chance(5) ? r.Int(-3, 1) : r.Int(1, 70);
 		s.ResizeMap(w, h, r.Odd(4.f, 24.f), r.Odd(-50.f, 50.f), r.Odd(-50.f, 50.f));
@@ -192,6 +195,10 @@ static void Run(unsigned seed, int frames, double& slowest)
 
 		// The memory the core keeps stays bounded
 		if (s.fields.size() > s.FieldLimit()) Fail("more fields are kept than the limit", seed, frame);
+		// Within the budget, give or take what one question needs by itself (a flee answer needs two fields at once,
+		// with their cost tables; one path round a crowd needs two as well)
+		const std::size_t oneQuestion = s.map.CellCount() * 100 + 64 * 1024;
+		if (s.PathMemory() > s.memoryBudget + oneQuestion) Fail("the remembered paths use more memory than the budget", seed, frame);
 		if (s.map.TerrainName(s.map.TerrainTypeFor(0)).size() > 4) Fail("an odd terrain name", seed, frame);
 
 		const double ms = Ms(t0);

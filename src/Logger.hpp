@@ -4,7 +4,9 @@
 //
 //  - the latest warning is shown in Fusion's debugger, under this object ("Last warning"),
 //  - every warning also goes to the debugger output (Windows: OutputDebugString, seen in Visual Studio or DebugView),
-//  - the same warning is passed on at most MaxRepeats times, so one that happens every frame cannot flood anything.
+//  - the same warning is passed on at most MaxRepeats times, so one that happens every frame cannot flood anything,
+//  - the latest MaxKept warnings are kept, so each pathfinder object can trigger "On warning" once for every one of
+//    them (Next), from its own frame handler.
 //
 // Nothing is ever written to disk. C++ exceptions inside the extension are caught by FP_TRY / FP_CATCH and become
 // warnings too, instead of taking the game down.
@@ -14,6 +16,7 @@
 #include <cstdarg>
 #include <exception>
 #include <unordered_map>
+#include <deque>
 
 namespace FlowLog
 {
@@ -35,6 +38,8 @@ namespace FlowLog
 			last = msg;
 			if (n == MaxRepeats) last += " (this warning is not shown again)";
 			++count;
+			kept.push_back(last);
+			if (kept.size() > MaxKept) kept.pop_front();
 #ifdef _WIN32
 			OutputDebugStringA(("Directional pathfinder: " + last + "\n").c_str());
 #endif
@@ -43,8 +48,22 @@ namespace FlowLog
 		const std::string& Last() const { return last; } // the latest warning ("" if there was none)
 		int Count() const { return count; }               // warnings passed on so far
 
+		static constexpr std::size_t MaxKept = 64; // how many of the latest warnings Next can still give
+		// The warning that came after the first `seen` ones, and moves `seen` on past it. False if there is none yet.
+		// (If more than MaxKept came since, the ones in between are skipped.) Start `seen` at Count().
+		bool Next(int& seen, std::string& out) const
+		{
+			if (seen >= count) return false;
+			const int oldest = count - (int)kept.size(); // the number of warnings before the oldest one kept
+			if (seen < oldest) seen = oldest;
+			out = kept[(std::size_t)(seen - oldest)];
+			++seen;
+			return true;
+		}
+
 	private:
 		std::string last;
+		std::deque<std::string> kept; // the latest MaxKept warnings, oldest first
 		int count = 0;
 		std::unordered_map<const char*, int> repeats;
 	};

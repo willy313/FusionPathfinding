@@ -35,6 +35,7 @@ namespace FlowPath
 		float radius = 0.f;              // mover radius (rounded up to its size class) this field is for
 		float range = 0.f;               // in cells: cells farther than this by path are left unreached (0 = no limit)
 		std::uint64_t lastUsed = 0;      // tick of the last question asked of this field
+		std::uint64_t question = 0;      // the last question (System::question) that used it: never dropped during it
 
 		// What the field answers with (complete once `ready`)
 		std::vector<float> dist;         // cost to the destination in cells (Inf = cannot get there)
@@ -89,6 +90,45 @@ namespace FlowPath
 		bool BlockedAt(int idx) const { return (*cost)[idx] == Inf; }
 		bool BlockedAt(const Map& m, int cx, int cy) const { return !m.InBounds(cx, cy) || (*cost)[m.Index(cx, cy)] == Inf; }
 		bool Usable(int idx) const { return (*cost)[idx] != Inf && dist[idx] != Inf; }
+
+		// ---- Memory (see System::PathMemory in FlowField.hpp) ----
+		// What this field holds itself, in bytes: its answers, and while it is being worked out, the calculation.
+		// The cell costs it uses are counted apart (ForEachCostTable), because fields of one size share them.
+		std::size_t OwnBytes() const
+		{
+			const auto v = [](const auto& vec) { return vec.capacity() * sizeof(vec[0]); };
+			return sizeof(Field) + v(dist) + v(length) + v(dir) + v(owner) + v(viaExtra) + v(seedIds) + v(seedStart)
+				+ v(seedFree) + v(appliedSeeds) + v(pendingSeeds) + v(pendingExtra) + v(extraCost) + v(final_) + v(work)
+				+ v(buildOwner) + v(buildIds) + v(buildStart) + v(buildFree) + v(buildVia) + v(extraCell) + v(buildLength)
+				+ queue.Bytes();
+		}
+		// Calls f with each table of cell costs this field holds (the one it answers with, and the one it is being
+		// worked out with).
+		template<class F> void ForEachCostTable(F f) const
+		{
+			if (cost) f(cost.get());
+			if (buildCost && buildCost != cost) f(buildCost.get());
+		}
+		// Roughly how many bytes a calculation of this field adds while it runs, and what the finished field keeps,
+		// per cell (System makes room for it before the calculation starts).
+		std::size_t BuildBytesPerCell() const
+		{
+			const bool extra = extraDirty ? !pendingExtra.empty() : !extraCost.empty();
+			std::size_t b = 8 + 8;                                // settled and best costs, and the queue (about)
+			if (kind != FieldKind::Flee) b += 4;                  // length
+			if (kind == FieldKind::Nearest) b += 4;               // which destination
+			if (extra) b += 12;                                   // its own costs with the extras, and what it crosses
+			return b;
+		}
+		std::size_t KeptBytesPerCell() const
+		{
+			const bool extra = extraDirty ? !pendingExtra.empty() : !extraCost.empty();
+			std::size_t b = 4 + 8;                                // cost to the destination, direction
+			if (kind != FieldKind::Flee) b += 4;                  // length
+			if (kind == FieldKind::Nearest) b += 4;               // which destination
+			if (extra) b += 8;                                    // its own costs with the extras, and what it crosses
+			return b;
+		}
 
 		// Continues the build by up to maxCells cells (0 = to the end) and returns how many it settled. A build
 		// started on an older map finishes with that map (it is not thrown away): the field is then recalculated
@@ -180,18 +220,26 @@ namespace FlowPath
 		// most one bucket width off (0.02 of a cell normally): far below what steering can notice. Only a window of
 		// buckets is in use at a time (no cell waits for more than `span` beyond the one being taken out), so they
 		// are reused in a ring. Flee fields start every cell at a different cost, so their window is the whole range
-		// of starting costs; the buckets are made wider there so their number stays bounded.
+		// of starting costs. Where the window would need more buckets than the map has cells (at least 1024, at most
+		// 262144), the buckets are made wider instead, so an empty bucket never costs more memory than the map.
 		class BucketQueue
 		{
 		public:
-			void Reset(float span)
+			void Reset(float span, std::size_t cells)
 			{
-				width = (std::max)(0.02f, span / 262144.f);
+				const float most = (float)(std::min)((std::max)(cells, (std::size_t)1024), (std::size_t)262144);
+				width = (std::max)(0.02f, span / most);
 				ringSize = (std::size_t)std::ceil(span / width) + 3;
 				buckets.assign(ringSize, std::vector<Node>());
 				current = 0; slot = 0; size = 0;
 			}
 			std::size_t Size() const { return size; }
+			std::size_t Bytes() const
+			{
+				std::size_t bytes = buckets.capacity() * sizeof(std::vector<Node>);
+				for (const auto& bucket : buckets) bytes += bucket.capacity() * sizeof(Node);
+				return bytes;
+			}
 			void Push(const Node& n)
 			{
 				std::size_t b = (std::size_t)(n.d / width);
@@ -271,7 +319,7 @@ namespace FlowPath
 			else { seeds.swap(pendingSeeds); seedsDirty = false; }
 			float maxSeed = 0.f;
 			for (const Seed& sd : seeds) if (sd.cost > maxSeed && sd.cost != Inf) maxSeed = sd.cost;
-			queue.Reset(maxStep + maxSeed);
+			queue.Reset(maxStep + maxSeed, n);
 			buildIds.clear(); buildStart.clear(); buildFree.clear();
 			if (kind == FieldKind::Nearest) buildOwner.assign(n, -1); else buildOwner.clear();
 

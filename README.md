@@ -32,7 +32,7 @@ For custom movements (Mover with an angle, physics, your own speed code) use `36
 
 ## How it works
 - **Map and cells:** pathfinding sees the frame as cells (16 px by default), like pixels in a low-resolution image. Obstacles mark cells as blocked. The cell size is the pathfinding resolution: smaller cells follow walls more precisely but are slower.
-- **Fields on demand:** the first time somebody asks for a path to a spot, the extension builds one field for that spot and keeps it. Every object heading for the same cell with the same size reuses it. A target that moves to a new cell gets a new field. Fields are remembered (as many as fit in 64 MB, at most 256) and forgotten when nobody has asked for them for 600 frames.
+- **Fields on demand:** the first time somebody asks for a path to a spot, the extension builds one field for that spot and keeps it. Every object heading for the same cell with the same size reuses it. A target that moves to a new cell gets a new field. Fields are remembered (at most 256) and forgotten when nobody has asked for them for 600 frames. All remembered fields and their cell costs share **64 MB**: when that is full, the one used least recently is dropped (see **Memory** under Performance).
 - **Object size:** the radius comes from the moving object itself: the distance from its hotspot to the farthest corner of its image. Cells closer to a wall than that radius are blocked, and the area out to twice the radius costs more to cross, which keeps paths off walls and corners. Objects of different sizes get slightly different fields automatically. Gaps too narrow for an object are closed to it.
 - **Cost:** a direction lookup is a constant-time read, however many objects ask. Asking `HasPath`, `PathDistance` and `Direction` for the same two objects in one frame works the path out only once.
 - **Changes:** when obstacles change, a field is recalculated the next time it is asked for, not before. Changes that leave the map as it was (an object added again on the same spot, a refresh that finds the same backdrops) cost nothing.
@@ -54,7 +54,7 @@ Obstacles block. Terrain makes ground **quicker or slower to cross**: paths go r
 | Action | Use |
 |---|---|
 | Add objects as terrain (name, cost multiplier) | The objects' rectangles. Add them again after they move. E.g. every *Swamp* object as terrain "Swamp", multiplier 3 |
-| Add area as terrain (x, y, width, height, name, cost multiplier) | A rectangle in frame coordinates. Adding the same rectangle again changes it rather than adding another, so it may be done every frame |
+| Add area as terrain (x, y, width, height, name, cost multiplier) | A rectangle in frame coordinates. Adding the same rectangle again changes it rather than adding another, so it may be done every frame. A rectangle at a new position is a new area; there can be 1,000 of them, after which each new one replaces the oldest (with a warning) |
 | Remove objects from terrain / Remove all terrain | Take it away again |
 
 - **Cost multiplier:** 1 = normal, 2 = twice as slow, 3 = three times as slow, 0.5 = twice as fast, 0.25 = four times as fast. Anything from 0.1 to 100 (100 is nearly a wall; outside that range the nearest allowed value is used).
@@ -87,6 +87,8 @@ Shows how the extension sees your scene, **drawn over the game while it runs**. 
 | Show object outline on screen (object, 1/0) | Each object type shown gets a colour of its own (the first cyan, then yellow, purple, white, ...). A **line in that colour** runs along the edge of the space its hotspot can reach for its size: a gap with no line going through it is too narrow for that object. For each instance: a **circle in the same colour** for its pathfinding size, a **green circle** for its personal space (if it has one), its bounding box in dark red and its hotspot as a magenta cross. Several object types can be shown at once; where their lines would fall on the same spot they are drawn side by side |
 | Show all object outlines on screen (1/0) (also the property "Debug: show all object outlines on screen") | The same for every object type the pathfinder works with: objects that ask for a path, their targets, and objects with personal space. A type appears once the extension has worked with it |
 
+While any of it is shown, status lines at the top left of the window say how many paths are remembered and how much memory they use (`PATHS 12  MEMORY 38.0/64 MB`, red when the memory is full, with `PATH MEMORY LIMIT REACHED: PATHS RECALCULATED EVERY FRAME` below it), and whether the cell size had to be raised (`CELL SIZE RAISED FROM 2 TO 34 (MAP TOO BIG)`, see **Memory** under Performance).
+
 The drawing is made when Fusion draws the extension object, so objects drawn in front of it (a higher layer, or in front on the same layer) can cover it. If that happens, put the extension object on the top layer or bring it to the front.
 
 ## Conditions
@@ -102,6 +104,7 @@ The drawing is made when Fusion draws the extension object, so objects drawn in 
 | **Object has reached its fleeing destination** (Fleeing) | Picks the instances whose fleeing ended by itself: safe, or at the best spot they could reach. Stays true while they stay there (within two cells), until they flee again or **Stop object fleeing** is used |
 | **Object can see object** (Line of sight) | Picks the instances of the first object that see at least one instance of the second within the given distance (0 = any distance): no obstacle on the straight line between their hotspots. The instances of the second object that are seen are picked too (unless negated, or both are the same object), like Fusion's collision conditions. The cells the hotspots are in do not count, so a grenade lying against a wall is still seen |
 | **There is a line of sight between two positions** (Line of sight) | No obstacle on the straight line between them. Checked on the map's cells, so it is as fine as the cell size; the line is infinitely thin, so it sees through gaps too narrow to walk through. Positions outside the map are never in sight |
+| **On warning** (Pathfinder debug) | Triggered once for every warning the extension gives (see Troubleshooting), at the start of the next frame. `LastWarning$` gives its text, e.g. to show it in a String object while you test |
 
 A chasing enemy without flags or an Always event:
 
@@ -126,7 +129,9 @@ A chasing enemy without flags or an Always event:
 | `DistanceToNearest(fixedA, fixedAny)` | Path length to that nearest instance; -1 if none can be reached |
 | `NearestTarget(fixedA, fixedAny)` | The Fixed value of that nearest instance (-1 if none), so you can pick it, e.g. to destroy a health pack when it is collected |
 | `FleeingDirection(fixedA, directions)` | Direction for an object that was told to flee (see Fleeing); its own direction once it is safe |
-| `MapWidth`, `MapHeight` (in cells), `CellSize` (pixels), `ObstacleCells` (cells that hold an obstacle) | Information for checking your setup |
+| `MapWidth`, `MapHeight` (in cells), `CellSize` (pixels), `ObstacleCells` (cells that hold an obstacle) | Information for checking your setup. `CellSize` is the size in use: bigger than the one asked for if the map would have been too big |
+| `PathMemory` (MB, a decimal number), `RememberedPaths` | How much memory the remembered paths use, and how many there are (see **Memory** under Performance) |
+| `LastWarning$` | In **On warning**: the warning that triggered it. Anywhere else: the latest warning ("" if there was none) |
 
 `Fixed("Enemy")` is Fusion's expression for an object's unique id, found under the Enemy object's expressions.
 
@@ -192,14 +197,16 @@ The expensive moment is when a target moves into another cell, because the path 
 | **Maximum chase distance** (0 = no limit) | Objects farther than this from their target, by path, get no path: `HasPath` is 0 and `Direction` gives their own direction, so they keep going the way they were heading. Paths are only worked out this far, which saves a lot of work on large maps. For games where enemies only react when the target is near |
 | **Crowd spreading** (0 = off, 1 to 10; default 6) | For objects with personal space. When objects crowd round their target (see **Object has reached its destination**), the ones still coming walk round the crowd to a free side instead of queueing behind it, so the crowd gathers on all sides of the target instead of forming a tail. If the way in is jammed they take another entrance, if there is one, even a longer one. The number is how much they avoid the crowd: crossing a cell where the crowd stands counts as walking that many extra cells (up to twice that where it is packed). **1-3**: they only step round a small crowd. **4-6**: they spread round the target and use a second entrance when the first is jammed. **7-10**: they take a long way round rather than push through. **0**: off; they queue behind each other. It costs one extra path calculation per target with a crowd, around the crowd only, redone at most every 10 frames (or every N frames if "update moving target every N frames" is higher). Also the action **Set crowd spreading** |
 
+**Memory.** The remembered paths and the cell costs they are worked out with share 64 MB; you don't need to set anything. A path holds 16 bytes per cell of the map, so a 1920 x 1080 frame in 16 px cells (8,000 cells) takes about 0.1 MB and hundreds fit, while a map of a million cells takes 16 MB a path and only a few fit. When the memory is full, the path used least recently is dropped and worked out again when it is asked for. If the paths in use this frame do not all fit, a few are worked out per frame and the others wait (objects keep their heading, or follow the previous path, meanwhile); the extension then warns "Path memory limit reached" and the debug drawing shows it in red. Fewer different destinations, a bigger cell size or **Destination precision** help. A map of more than about a million cells (1024 x 1024) gets bigger cells automatically, so it still covers the whole area, with a warning; `CellSize` gives the size used. (That limit leaves room for a few paths at once within the 64 MB: a path being worked out needs about twice its size for a moment, and a fleeing object needs two.)
+
 ## Tips
-- **Cell size:** 16 is a good start. Use 8 for tight spaces; larger cells are faster on huge frames.
-- **Many targets:** up to 256 destinations are remembered (fewer on very large maps, to stay within 64 MB). Beyond that the least recently used is recalculated when asked for again; "Limit path calculations per frame" spreads that work over frames.
+- **Cell size:** 16 is a good start. Use 8 for tight spaces; larger cells are faster on huge frames and use far less memory (twice the cell size is a quarter of the memory).
+- **Many targets:** up to 256 destinations are remembered, as many as fit in 64 MB (see **Memory** above). Beyond that the least recently used is recalculated when asked for again; "Limit path calculations per frame" spreads that work over frames.
 - **Stutters:** see Performance above. Destination precision and "update moving target every N frames" make new calculations rarer; "Limit path calculations per frame" spreads them over several frames on big maps.
 - **Walls from backdrops set to Obstacle do not need to be added again** unless the frame changes.
 
 ## Troubleshooting
-**Fusion's debugger:** run the frame with the debugger and open the Directional pathfinder object. It shows the map size, how many cells hold obstacles, how many paths are remembered, how many objects have personal space, and the **Last warning**: the extension warns there when it is given something it cannot use (an object with no instances, a layer that does not exist, a value out of range). Each warning is shown at most 5 times, so one that happens every frame does not flood anything; warnings also go to the debug output (Visual Studio or DebugView). The extension never writes files.
+**Fusion's debugger:** run the frame with the debugger and open the Directional pathfinder object. It shows the map size, how many cells hold obstacles, how many paths are remembered and the memory they use, how many objects have personal space, and the **Last warning**: the extension warns there when it is given something it cannot use (an object with no instances, a layer that does not exist, a value out of range). Each warning is shown at most 5 times, so one that happens every frame does not flood anything; warnings also go to the debug output (Visual Studio or DebugView). The condition **On warning** is triggered for each of them, with the text in `LastWarning$`, so you can show warnings in the game while you test, without the debugger. The extension never writes files.
 
 Show these in a String or Counter object for the object you are testing:
 - `HasPath("Directional pathfinder", Fixed("Enemy"), Fixed("Player"))`: 0 means the extension sees no route (walls, or a gap too narrow for the object).

@@ -468,15 +468,54 @@ int main()
 		System fresh; fresh.ResizeMap(80, 60, 16.f, 0, 0); fresh.map.AddObjectCells(Cells(30, 10, 33, 45), +1);
 		CHECK(std::fabs(s.Query(ax, ay, 1000.f, 300.f, R).distance - fresh.Query(ax, ay, 1000.f, 300.f, R).distance) < 1e-3f, "once built, the new field takes over with the exact answer");
 	}
-	// 24) The cache sizes itself from memory: lots of small fields, fewer large ones, never a thrash on a normal frame.
+	// 24) The remembered fields stay within the memory budget (64 MB): lots of small fields, fewer large ones. Asked
+	// for far more large fields in one frame than fit, it works out a few per frame instead of stalling the game.
 	{
 		System s; s.ResizeMap(80, 60, 16.f, 0, 0);
 		for (int i = 0; i < 40; ++i) s.Query(C(1), C(1), C(2 + i), C(20), 0.f);
-		CHECK(s.fields.size() == 40, "40 different targets on a normal-sized grid all stay cached");
+		CHECK(s.fields.size() == 40 && !s.MemoryFull(), "40 different targets on a normal-sized grid all stay remembered");
 		System big; big.ResizeMap(512, 512, 16.f, 0, 0);
-		for (int i = 0; i < 60; ++i) big.Query(C(1), C(1), C(2 + i), C(20), 0.f);
-		const size_t perField = 512u * 512u * 16u; // cost, length, direction
-		CHECK(big.fields.size() == (std::max)((size_t)4, (size_t)((64u << 20) / perField)) && big.fields.size() < 40, "on a huge grid the cache holds fewer fields so memory stays bounded");
+		std::size_t peak = 0;
+		const auto t0 = std::chrono::steady_clock::now();
+		for (int i = 0; i < 60; ++i) { big.Query(C(1), C(1), C(2 + i), C(20), 0.f); peak = (std::max)(peak, big.PathMemory()); }
+		const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+		std::size_t ready = 0;
+		for (const auto& kv : big.fields) ready += kv.second.ready ? 1 : 0;
+		printf("      60 targets on a 512 x 512 grid in one frame: %zu worked out, %.1f MB at most, %.0f ms\n", ready, peak / 1048576.0, ms);
+		CHECK(peak <= big.memoryBudget, "on a huge grid the remembered fields stay within the memory budget");
+		CHECK(big.MemoryFull() && ready >= 10 && ready < 40, "more large fields than fit: the budget is full, and only a few are worked out per frame");
+		int frames = 0;
+		Sample last;
+		while (frames < 40 && !(last = big.Query(C(1), C(1), C(61), C(20), 0.f)).reachable) { big.Update(); ++frames; }
+		CHECK(last.reachable, "a field that had to wait is worked out in a later frame");
+
+		// The memory figure: a finished field keeps 16 bytes per cell (cost so far, length, direction), and the cell
+		// costs for its size class 4 more
+		System one; one.ResizeMap(100, 100, 16.f, 0, 0);
+		CHECK(one.PathMemory() == 0 && one.fields.empty(), "nothing asked yet: no memory used, no paths remembered");
+		one.Query(C(1), C(1), C(90), C(90), 0.f);
+		const std::size_t cells = one.map.CellCount(), used = one.PathMemory();
+		printf("      one path on a 100 x 100 grid: %zu bytes (%.1f per cell)\n", used, (double)used / cells);
+		CHECK(one.fields.size() == 1 && used >= cells * 20 && used <= cells * 20 + 4096, "the memory figure is what one path and its cell costs really hold");
+
+		// A budget far too small for even one path: every question still gets its direction, the memory counts as
+		// full, and only what the current question needs is kept
+		System tiny; tiny.ResizeMap(100, 100, 16.f, 0, 0);
+		tiny.memoryBudget = 1;
+		bool allAnswered = true;
+		std::size_t most = 0;
+		for (int frame = 0; frame < 10; ++frame)
+		{
+			tiny.Update();
+			for (int t = 0; t < 3; ++t)
+			{
+				const Sample a = tiny.Query(C(1), C(1), C(50 + 10 * t), C(80), 0.f);
+				allAnswered &= a.reachable && (a.vec.x != 0.f || a.vec.y != 0.f);
+				most = (std::max)(most, tiny.fields.size());
+			}
+		}
+		CHECK(allAnswered, "with a budget too small for one path, every question still gets a direction");
+		CHECK(tiny.MemoryFull() && most <= 2, "with a budget too small for one path, the memory is full and almost nothing is kept");
 	}
 	// 25) "Clear" path: it must lead to the target itself, not just to the nearest usable spot.
 	{
@@ -635,6 +674,29 @@ int main()
 		CollectDebugCircle(50.f, 50.f, 10.f, Rgba{ 0, 200, 255, 255 }, fills);
 		CHECK(fills.size() >= 16, "a circle is drawn as small squares");
 		CHECK(!SameRgba(DebugTypeColor(0), DebugTypeColor(1)) && SameRgba(DebugTypeColor(0), DebugTypeColor(8)), "each object type shown gets a colour of its own");
+
+		// The status lines: every character they use is in the font, the memory line turns red when it is full,
+		// and a raised cell size gets a line of its own
+		bool allKnown = true;
+		for (char ch : std::string("PATHS 12  MEMORY 38.5/64 MB PATH MEMORY LIMIT REACHED: PATHS RECALCULATED EVERY FRAME CELL SIZE RAISED FROM 2 TO 10 (MAP TOO BIG)"))
+			allKnown &= ch == '?' || DebugGlyph(ch) != DebugGlyph('?');
+		CHECK(allKnown, "the status lines use only characters the debug font has");
+		const auto lines = [](const System& sys, Rgba color) {
+			std::vector<DebugFill> f;
+			CollectDebugStatus(sys, 0, 0, f);
+			int rows = 0, ofColor = 0;
+			for (const DebugFill& d : f) { rows = (std::max)(rows, d.y1); ofColor += SameRgba(d.color, color) ? 1 : 0; }
+			return std::make_pair((rows + 3) / (DebugCharHeight + 4), ofColor);
+		};
+		const Rgba statusRed{ 255, 70, 70, 255 }, white{ 255, 255, 255, 255 };
+		System calm; calm.ResizeMap(40, 30, 16.f, 0, 0); calm.Query(C(1), C(1), C(30), C(20), 0.f);
+		const auto c = lines(calm, white);
+		CHECK(c.first == 1 && c.second > 0 && lines(calm, statusRed).second == 0, "normally the status is one white line");
+		System full; full.ResizeMap(40, 30, 16.f, 0, 0); full.memoryBudget = 1;
+		for (int t = 0; t < 3; ++t) full.Query(C(1), C(1), C(30), C(5 + t * 5), 0.f);
+		CHECK(full.MemoryFull() && lines(full, statusRed).first == 2 && lines(full, white).second == 0, "with the memory full, the status is red with a warning line");
+		System raised; raised.ResizeMap(20000, 20000, 2.f, 0, 0);
+		CHECK(lines(raised, white).first == 2, "a raised cell size adds a status line");
 	}
 	// 15) Performance: 512x512 grid, many movers asking for the same target.
 	{

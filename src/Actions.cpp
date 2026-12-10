@@ -32,14 +32,20 @@ void Extension::NewMap(int width, int height, int cellSize, int originX, int ori
 	if (width < 1 || height < 1)
 		FlowLog::Warn("MapSize", "%s: a map of %d x %d cells is too small, it is made at least 1 x 1", action, width, height);
 	sys.ResizeMap(width, height, (float)cellSize, (float)originX, (float)originY);
-	if (sys.map.width != (std::max)(width, 1) || sys.map.height != (std::max)(height, 1))
-		FlowLog::Warn("MapTooLarge", "%s: a map of %d x %d cells is too large; it is cut to %d x %d (use bigger cells)",
-			action, width, height, sys.map.width, sys.map.height);
-	// Each remembered path holds 16 bytes per cell, and at least 4 are kept: say so when that gets big for a game.
+	// A map of more than about a million cells gets bigger cells instead, covering the same area (see PathMap.hpp)
+	if (sys.map.cellSize != sys.map.requestedCellSize)
+		FlowLog::Warn("CellSizeRaised", "%s: a map of %d x %d cells of %d px is too big; the cell size is raised to %d px (%d x %d cells), "
+			"so it still covers the same area. CellSize() gives the size used", action, width, height, cellSize,
+			(int)sys.map.cellSize, sys.map.width, sys.map.height);
+	// Each remembered path holds 16 bytes per cell, and they all share 64 MB: say so when only a few fit, as paths are
+	// then dropped and worked out again more often
 	const double pathMB = (double)sys.map.CellCount() * 16.0 / (1024.0 * 1024.0);
-	if (pathMB >= 16.0)
-		FlowLog::Warn("MapMemory", "%s: the map has %d x %d cells, so each remembered path takes %.0f MB (at least 4 are kept, %.0f MB). "
-			"Bigger cells use far less: twice the cell size is a quarter of the memory", action, sys.map.width, sys.map.height, pathMB, 4.0 * pathMB);
+	const double fit = (double)sys.memoryBudget / (1024.0 * 1024.0) / pathMB;
+	if (fit < 8.0)
+		FlowLog::Warn("MapMemory", "%s: the map has %d x %d cells, so each remembered path takes %.1f MB and only about %.0f fit in the "
+			"pathfinder's %.0f MB. With more destinations than that, paths are worked out again more often. Bigger cells use far "
+			"less: twice the cell size is a quarter of the memory", action, sys.map.width, sys.map.height, pathMB, fit,
+			(double)sys.memoryBudget / (1024.0 * 1024.0));
 	objectObstacles.clear();
 }
 
@@ -299,9 +305,10 @@ void Extension::AddAreaAsTerrain(int x, int y, int width, int height, const TCHA
 	sys.map.AddTerrainArea(area);
 	// A rectangle at a new position is a new area (only the same rectangle again changes the old one), so one added
 	// somewhere else every frame piles up, and every change to terrain means working the paths out again.
-	if (sys.map.terrain.size() >= 1000)
-		FlowLog::Warn("TerrainAreaMany", "Add area as terrain: there are now %d terrain areas. A rectangle at a new position adds a new area; "
-			"for terrain that moves, use \"Add objects as terrain\" (each object stays one area), or \"Remove all terrain\" before adding the areas again", (int)sys.map.terrain.size());
+	if (sys.map.PositionAreaCount() >= FlowPath::Map::MaxPositionAreas)
+		FlowLog::Warn("TerrainAreaMany", "Add area as terrain: there are %d terrain areas, the most there can be; each new one now replaces the "
+			"oldest. A rectangle at a new position adds a new area; for terrain that moves, use \"Add objects as terrain\" (each object "
+			"stays one area), or \"Remove all terrain\" before adding the areas again", (int)FlowPath::Map::MaxPositionAreas);
 	FP_CATCH_VOID("AddAreaAsTerrain")
 }
 

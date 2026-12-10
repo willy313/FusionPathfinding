@@ -240,6 +240,13 @@
 					"There is a line of sight between two positions"
 				]
 			],
+			[
+				"Pathfinder debug",
+				[
+					12,
+					"On warning"
+				]
+			],
 			"Separator"
 		],
 		"ExpressionMenu": [
@@ -354,6 +361,24 @@
 				[
 					17,
 					"Cell size in pixels"
+				]
+			],
+			[
+				"Performance",
+				[
+					18,
+					"Memory used by remembered paths (MB)"
+				],
+				[
+					19,
+					"Number of remembered paths"
+				]
+			],
+			[
+				"Pathfinder debug",
+				[
+					20,
+					"Last warning message"
 				]
 			],
 			"Separator"
@@ -860,6 +885,11 @@
 						"Y of the second position"
 					]
 				]
+			},
+			{
+				"Title": "On warning",
+				"Triggered": true,
+				"Parameters": []
 			}
 		],
 		"Expressions": [
@@ -1126,6 +1156,18 @@
 			{
 				"Title": "CellSize(",
 				"Returns": "Integer"
+			},
+			{
+				"Title": "PathMemory(",
+				"Returns": "Float"
+			},
+			{
+				"Title": "RememberedPaths(",
+				"Returns": "Integer"
+			},
+			{
+				"Title": "LastWarning$(",
+				"Returns": "Text"
 			}
 		],
 		"Properties": [
@@ -1136,7 +1178,7 @@
 			},
 			{
 				"Title": "Pathfinding resolution: cell size (pixels)",
-				"Info": "Pathfinding sees the frame as cells of this size, like pixels in a low-resolution image. Smaller cells follow walls and narrow gaps more precisely but are slower. 16 suits most games; try 8 for tight spaces.",
+				"Info": "Pathfinding sees the frame as cells of this size, like pixels in a low-resolution image. Smaller cells follow walls and narrow gaps more precisely but are slower and use more memory: halving the cell size uses four times as much. On large frames, small cells can use a lot of RAM: the remembered paths are kept within 64 MB, but then fewer fit at once and paths are worked out again more often. A map of more than about a million cells gets bigger cells automatically (with a warning; CellSize gives the size used). 16 suits most games; try 8 for tight spaces, 32 or more on very large frames.",
 				"Type": "Editbox Number",
 				"DefaultState": 16,
 				"Minimum": 2,

@@ -72,16 +72,19 @@ namespace FlowPath
 	class Map
 	{
 	public:
-		// Size limits: each side at most MaxSide cells, at most MaxCells cells in all (64 MB of path data per destination
-		// at the most would already be far too slow).
+		// Size limits: each side at most MaxSide cells, at most MaxCells cells in all. A map that would be bigger gets
+		// bigger cells instead (see Resize), so it still covers the whole area. MaxCells keeps the memory in bounds: one
+		// path holds 16 to 20 bytes per cell, about twice that while it is worked out again, and a fleeing object
+		// needs two at once, so at this size a few paths still fit in the pathfinder's 64 MB (System::memoryBudget).
 		static constexpr int MaxSide = 65535;
-		static constexpr long long MaxCells = 16LL << 20;
+		static constexpr long long MaxCells = 1LL << 20; // 1024 x 1024 cells
 		static constexpr float MaxOrigin = 1.0e6f; // how far the map's corner may be from the frame's (pixels)
 		static constexpr float WallCost = 6.f;  // extra cost multiplier at the edge of a mover's body near walls
 		static constexpr float MinTerrain = 0.1f, MaxTerrain = 100.f; // the terrain multipliers allowed
 
 		int width = 0, height = 0;
 		float cellSize = 16.f;
+		float requestedCellSize = 16.f;         // the cell size asked for (cellSize is bigger if the map would not fit)
 		float originX = 0.f, originY = 0.f;     // frame position of the map's top-left corner
 		std::vector<std::uint16_t> objectCount; // how many objects added as obstacles cover each cell
 		std::vector<std::uint8_t> backdrop;     // cells holding a backdrop obstacle
@@ -95,12 +98,29 @@ namespace FlowPath
 		std::uint32_t version = 0;              // bumped whenever obstacles or terrain really change
 
 		// Resizes the map and removes everything on it. Sizes are kept within the limits above (see Resized()).
+		// A new, empty map of w x h cells of `cell` pixels. If that is more than MaxCells (or MaxSide) cells, the cells
+		// are made bigger (the smallest whole number of pixels that fits) and fewer, so the map covers the same area:
+		// cellSize then differs from `cell` (requestedCellSize keeps what was asked for).
 		void Resize(int w, int h, float cell, float ox, float oy)
 		{
 			cellSize = (std::isfinite(cell) && cell >= 1.f) ? (std::min)(cell, 1.0e6f) : 16.f;
+			requestedCellSize = cellSize;
 			width = (std::min)((std::max)(w, 1), MaxSide);
 			height = (std::min)((std::max)(h, 1), MaxSide);
-			if ((long long)width * height > MaxCells) height = (int)(MaxCells / width);
+			const double areaW = (double)(std::max)(w, 1) * cellSize, areaH = (double)(std::max)(h, 1) * cellSize;
+			const auto fits = [&](double c) {
+				const double cw = std::ceil(areaW / c - 1e-9), ch = std::ceil(areaH / c - 1e-9);
+				return cw <= MaxSide && ch <= MaxSide && cw * ch <= (double)MaxCells;
+			};
+			if (!fits(cellSize))
+			{
+				double c = std::ceil((std::max)({ std::sqrt(areaW * areaH / (double)MaxCells), areaW / MaxSide, areaH / MaxSide, (double)cellSize }));
+				while (!fits(c)) c += 1.0; // (a step or two at most)
+				cellSize = (float)(std::min)(c, 1.0e6);
+				width = (int)(std::min)(std::ceil(areaW / c - 1e-9), (double)MaxSide);
+				height = (int)(std::min)(std::ceil(areaH / c - 1e-9), (double)MaxSide);
+				width = (std::max)(width, 1); height = (std::max)(height, 1);
+			}
 			// The map's corner, within a million pixels of the frame's: floats are exact to a pixel only that far
 			// (at a billion they are 64 px apart, and positions would land in the wrong cells)
 			originX = (std::min)((std::max)(SafeCoordinate(ox), -MaxOrigin), MaxOrigin);
@@ -173,6 +193,10 @@ namespace FlowPath
 		// size; made on first use after each change. A few are kept for sizes no path uses at the moment (up to 8, and
 		// no more than about 16 MB of them); the rest are let go, so objects that change size all the time do not pile
 		// them up (each is 4 bytes per cell).
+		// Whether the cost table for this radius is already made (for the current map)
+		bool HasCostMap(float radius) const { return costCacheVersion == version && costCache.count(std::lround(radius * 8.f)) != 0; }
+		// Calls f with each table of cell costs kept for later use (see System::PathMemory in FlowField.hpp).
+		template<class F> void ForEachCostTable(F f) const { for (const auto& kv : costCache) f(kv.second.get()); }
 		std::shared_ptr<const std::vector<float>> CostMap(float radius) const
 		{
 			if (costCacheVersion != version) { costCache.clear(); costCacheVersion = version; }
@@ -283,17 +307,38 @@ namespace FlowPath
 		}
 		// Terrain given by position: adding the same rectangle again changes that area instead of adding another one
 		// (so it can be done every frame). Returns its key.
+		// At most MaxPositionAreas are kept: past that, a new rectangle takes the place of the one changed longest ago.
+		static constexpr std::size_t MaxPositionAreas = 1000;
 		int AddTerrainArea(const TerrainArea& a)
 		{
+			std::size_t count = 0;
+			int oldestKey = 0;
+			std::uint64_t oldest = ~0ull;
 			for (const auto& kv : terrain)
-				if (kv.first < 0 && kv.second.first.x0 == a.x0 && kv.second.first.y0 == a.y0 && kv.second.first.x1 == a.x1 && kv.second.first.y1 == a.y1)
+			{
+				if (kv.first >= 0) continue; // (the areas of objects are not given by position)
+				if (kv.second.first.x0 == a.x0 && kv.second.first.y0 == a.y0 && kv.second.first.x1 == a.x1 && kv.second.first.y1 == a.y1)
 				{
 					SetTerrain(kv.first, a);
 					return kv.first;
 				}
+				++count;
+				if (kv.second.second < oldest) { oldest = kv.second.second; oldestKey = kv.first; }
+			}
+			if (count >= MaxPositionAreas)
+			{
+				SetTerrain(oldestKey, a);
+				return oldestKey;
+			}
 			const int key = nextAreaKey--;
 			SetTerrain(key, a);
 			return key;
+		}
+		std::size_t PositionAreaCount() const
+		{
+			std::size_t n = 0;
+			for (const auto& kv : terrain) n += kv.first < 0 ? 1 : 0;
+			return n;
 		}
 		void RemoveTerrain(int key) { if (terrain.erase(key)) terrainChanged = true; }
 		void ClearTerrain() { if (!terrain.empty()) { terrain.clear(); terrainChanged = true; } }

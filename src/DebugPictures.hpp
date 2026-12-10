@@ -33,11 +33,17 @@ namespace FlowPath
 			{14,17,19,21,25,17,14}, {4,12,4,4,4,4,14}, {14,17,1,2,4,8,31}, {31,2,4,2,1,17,14}, {2,6,10,18,31,2,2},
 			{31,16,30,1,1,17,14},   {6,8,16,30,17,17,14}, {31,1,2,4,8,8,8}, {14,17,17,14,17,17,14}, {14,17,17,15,1,2,12} };
 		static const std::uint8_t space[7] = {}, dot[7] = {0,0,0,0,0,12,12}, dash[7] = {0,0,0,31,0,0,0},
-			underscore[7] = {0,0,0,0,0,0,31}, times[7] = {0,0,17,10,4,10,17}, question[7] = {14,17,1,2,4,0,4};
+			underscore[7] = {0,0,0,0,0,0,31}, times[7] = {0,0,17,10,4,10,17}, question[7] = {14,17,1,2,4,0,4},
+			colon[7] = {0,12,12,0,12,12,0}, slash[7] = {1,1,2,4,8,16,16}, open[7] = {2,4,8,8,8,4,2}, close[7] = {8,4,2,2,2,4,8};
 		if (ch >= 'A' && ch <= 'Z') return letters[ch - 'A'];
 		if (ch >= 'a' && ch <= 'z') return ch == 'x' ? times : letters[ch - 'a'];
 		if (ch >= '0' && ch <= '9') return digits[ch - '0'];
-		switch (ch) { case ' ': return space; case '.': return dot; case '-': return dash; case '_': return underscore; default: return question; }
+		switch (ch)
+		{
+		case ' ': return space; case '.': return dot; case '-': return dash; case '_': return underscore;
+		case ':': return colon; case '/': return slash; case '(': return open; case ')': return close;
+		default: return question;
+		}
 	}
 	constexpr int DebugCharWidth = 6, DebugCharHeight = 7; // (5 pixels and a gap)
 	inline int DebugTextWidth(const std::string& text) { return text.empty() ? 0 : (int)text.size() * DebugCharWidth - 1; }

@@ -68,6 +68,7 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 	LinkCondition(9, ObjectReachedFleeDestination);
 	LinkCondition(10, ObjectCanSeeObject);
 	LinkCondition(11, LineOfSightBetweenPositions);
+	LinkCondition(12, OnWarning);
 
 	LinkExpression(0, IsObstacle);
 	LinkExpression(1, ObstacleCells);
@@ -87,6 +88,12 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 	LinkExpression(15, MapWidth);
 	LinkExpression(16, MapHeight);
 	LinkExpression(17, CellSize);
+	LinkExpression(18, PathMemory);
+	LinkExpression(19, RememberedPaths);
+	LinkExpression(20, LastWarning);
+
+	// "On warning" is triggered for the warnings from here on (including those the properties give just below)
+	warningsSeen = FlowLog::Log::Get().Count();
 
 	// Properties set in the Fusion editor
 	const int cell = (std::max)(2, (int)edPtr->Props.GetPropertyNum("Pathfinding resolution: cell size (pixels)"sv));
@@ -112,6 +119,12 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 			_T(" px, ") + std::to_tstring(m.ObstacleCount()) + _T(" hold obstacles");
 	}, nullptr, 500);
 	FusionDebugger.AddItemToDebugger(_T("Remembered paths: "), 0, [](Extension* const ext) { return (int)ext->sys.fields.size(); }, nullptr, 500);
+	FusionDebugger.AddItemToDebugger(_T("Path memory: "), nullptr, [](Extension* const ext, std::tstring& out) {
+		char text[64];
+		std::snprintf(text, sizeof text, "%.1f of %.0f MB%s", ext->sys.PathMemory() / 1048576.0, ext->sys.memoryBudget / 1048576.0,
+			ext->sys.MemoryFull() ? " (full)" : "");
+		out = DarkEdif::UTF8ToTString(text);
+	}, nullptr, 500);
 	FusionDebugger.AddItemToDebugger(_T("Objects with personal space: "), 0, [](Extension* const ext) { return (int)ext->sys.crowd.agents.size(); }, nullptr, 500);
 	FusionDebugger.AddItemToDebugger(_T("Last warning: "), nullptr, [](Extension* const, std::tstring& out) {
 		const std::string& last = FlowLog::Log::Get().Last();
@@ -167,6 +180,17 @@ REFLAG Extension::Handle()
 		RefreshAgents();
 	// Forgets path fields nobody asks for any more, and continues calculations within the per-frame limit
 	sys.Update();
+	// When paths in use had to be dropped for memory in the last frame, say so (once a second at most, and five times
+	// in all; see Logger.hpp)
+	if (sys.MemoryFull(2) && sys.tick >= nextMemoryWarning)
+	{
+		nextMemoryWarning = sys.tick + 60;
+		FlowLog::Warn("PathMemoryFull", "Path memory limit reached: paths recalculated every frame. The paths in use do not all fit in "
+			"%.0f MB (%zu remembered now); fewer different destinations, a bigger cell size or a smaller map help",
+			sys.memoryBudget / 1048576.0, sys.fields.size());
+	}
+	// "On warning", once for each warning since the last frame
+	ReportWarnings();
 
 	// On-screen debug drawing: cover the window so Fusion asks the object to draw, and redraw every frame.
 	// When it is turned off, one last redraw clears the screen.
@@ -183,6 +207,22 @@ REFLAG Extension::Handle()
 	}
 	return REFLAG::NONE;
 	FP_CATCH("Handle", REFLAG::NONE)
+}
+
+// Triggers "On warning" once for each warning given since the last time (at most FlowLog::Log::MaxKept per frame:
+// a warning given by the events of "On warning" itself waits for the next frame). Not done the moment a warning is
+// given, because that is often in the middle of another action, condition or expression.
+void Extension::ReportWarnings()
+{
+	const FlowLog::Log& log = FlowLog::Log::Get();
+	const int until = log.Count();
+	std::string w;
+	while (warningsSeen < until && log.Next(warningsSeen, w))
+	{
+		currentWarning = w;
+		Runtime.GenerateEvent(12);
+	}
+	currentWarning.clear(); // (outside "On warning", LastWarning$ gives the latest)
 }
 
 #if PAUSABLE_EXTENSION
@@ -732,6 +772,9 @@ void Extension::DebugDraw()
 			fills.push_back({ (int)x, (int)y - 4, (int)x + 1, (int)y + 5, cross });
 		}
 	}
+
+	// The status lines at the top left of the window
+	FlowPath::CollectDebugStatus(sys, wx + 4, wy + 4, fills);
 
 	// The first time, find a way of drawing this Fusion runtime and display mode accept: try each on the first
 	// rectangle until one works (a warning if none does).

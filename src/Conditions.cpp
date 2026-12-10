@@ -351,3 +351,10 @@ bool Extension::LineOfSightBetweenPositions(int x1, int y1, int x2, int y2)
 	return sys.LineOfSight((float)x1, (float)y1, (float)x2, (float)y2);
 	FP_CATCH("LineOfSightBetweenPositions", false)
 }
+
+///
+/// PATHFINDER DEBUG
+///
+
+// Triggered once for every warning the pathfinder gives (at the start of the next frame); LastWarning$ gives its text.
+bool Extension::OnWarning() { return true; }

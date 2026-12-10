@@ -87,8 +87,10 @@ namespace FlowPath
 		Crowd crowd;                           // objects with personal space (refreshed every frame by the extension)
 		std::unordered_map<FieldKey, Field, FieldKeyHash> fields; // the remembered destinations
 		std::uint64_t tick = 0;                // frames counted by Update()
-		std::size_t maxFields = 0;             // how many fields to remember; 0 = as many as fit in memoryBudget. The least recently used go first
-		std::size_t memoryBudget = 64u << 20;  // bytes the remembered fields may use when maxFields is 0
+		std::size_t maxFields = 0;             // how many fields to remember at most; 0 = up to 256
+		// The most memory the remembered fields and their cost tables may use (bytes, measured: see PathMemory). When
+		// a new calculation would go over it, the field used longest ago is forgotten first; see MakeRoom.
+		std::size_t memoryBudget = 64u << 20;
 		std::uint64_t idleTicks = 600;         // fields nobody asked for in this many frames are forgotten
 		std::size_t cellsPerFrame = 0;         // 0 = calculate a field completely the moment it is asked for
 
@@ -115,6 +117,7 @@ namespace FlowPath
 		// cellsPerFrame == 0 it is complete when this returns; otherwise it may still be being calculated.
 		Field* Acquire(float tx, float ty, float radiusPx)
 		{
+			++question;
 			map.Refresh();
 			int cls; float snapped;
 			SizeClass(radiusPx, cls, snapped);
@@ -136,6 +139,7 @@ namespace FlowPath
 			map.Refresh();
 			const LastQuestion q = { true, ax, ay, bx, by, radiusPx, targetId, tick, map.version, Settings(), Sample() };
 			if (last.Same(q)) return last.answer;
+			++question;
 			last = q;
 			last.answer = AskSingle(ax, ay, bx, by, radiusPx, targetId);
 			return last.answer;
@@ -243,6 +247,7 @@ namespace FlowPath
 			// distance (added up, so cells[b] counts the cells up to b half cells away)
 			const float bin = map.cellSize * 0.5f;
 			std::vector<std::uint32_t> cells(1, 0u);
+			++question; // (a question of its own, after the ones for each object above)
 			if (!std::isnan(bx) && !std::isnan(by))
 			{
 				int cls; float snapped;
@@ -312,6 +317,7 @@ namespace FlowPath
 		// (NoTarget if none can be reached).
 		Sample QueryNearest(float ax, float ay, float radiusPx, int groupId, const std::vector<Target>& targets, int* nearestId = nullptr)
 		{
+			++question;
 			if (nearestId) *nearestId = NoTarget;
 			if (std::isnan(ax) || std::isnan(ay)) return Sample();
 			ax = SafeCoordinate(ax); ay = SafeCoordinate(ay);
@@ -340,6 +346,7 @@ namespace FlowPath
 		// answer's distance is the threat's distance to the object by path.
 		Sample QueryFlee(float ax, float ay, float tx, float ty, float radiusPx, float safeDistance, float stretch, int threatId = NoTarget)
 		{
+			++question;
 			if (std::isnan(ax) || std::isnan(ay) || std::isnan(tx) || std::isnan(ty)) return Sample();
 			ax = SafeCoordinate(ax); ay = SafeCoordinate(ay); tx = SafeCoordinate(tx); ty = SafeCoordinate(ty);
 			if (!(radiusPx > 0.f)) radiusPx = 0.f;
@@ -360,6 +367,7 @@ namespace FlowPath
 		// (the extension uses the object type); it must not be shared with QueryNearest groups of other settings.
 		Sample QueryFleeMany(float ax, float ay, float radiusPx, int groupId, const std::vector<Target>& threats, float safeDistance, float stretch)
 		{
+			++question;
 			if (std::isnan(ax) || std::isnan(ay)) return Sample();
 			ax = SafeCoordinate(ax); ay = SafeCoordinate(ay);
 			if (!(radiusPx > 0.f)) radiusPx = 0.f;
@@ -394,13 +402,39 @@ namespace FlowPath
 			return FlowPath::LineOfSight(map, x0, y0, x1, y1);
 		}
 
-		// How many fields may be remembered for the current map.
-		std::size_t FieldLimit() const
+		// How many fields may be remembered (memoryBudget may allow fewer).
+		std::size_t FieldLimit() const { return maxFields ? maxFields : 256; }
+
+		// ---- Memory ----
+		// The memory the remembered fields use now, in bytes: what each holds (its answers, and a calculation under
+		// way) and the tables of cell costs, each counted once however many fields share it.
+		std::size_t PathMemory() const
 		{
-			if (maxFields) return maxFields;
-			const std::size_t perField = map.CellCount() * 16; // cost and length (4 bytes each) + direction (8 bytes) per cell
-			return (std::min)((std::size_t)256, (std::max)((std::size_t)4, perField ? memoryBudget / perField : (std::size_t)256));
+			std::size_t bytes = 0;
+			std::vector<const void*> tables;
+			const auto table = [&](const std::vector<float>* t) {
+				if (std::find(tables.begin(), tables.end(), (const void*)t) != tables.end()) return;
+				tables.push_back(t);
+				bytes += t->capacity() * sizeof(float);
+			};
+			for (const auto& kv : fields)
+			{
+				bytes += kv.second.OwnBytes();
+				kv.second.ForEachCostTable(table);
+			}
+			map.ForEachCostTable(table);
+			return bytes;
 		}
+		// The last frame a field still in use had to be forgotten to stay within memoryBudget (Never if it never
+		// happened). Then the same paths are worked out again and again: the budget is too small for this map and
+		// these objects.
+		static constexpr std::uint64_t Never = ~0ull;
+		std::uint64_t memoryFullTick = Never;
+		bool MemoryFull(std::uint64_t withinFrames = 60) const { return memoryFullTick != Never && tick - memoryFullTick < withinFrames; }
+		// While the memory is full, calculations in one frame stop after about this many maps' worth of cells; the
+		// rest wait for the next frame (their objects keep their heading meanwhile), so a too-small budget makes paths
+		// react later instead of stalling the game.
+		int fullMemoryBuildsPerFrame = 4;
 
 		// Call once per frame: forgets fields nobody asks for any more and, with a cellsPerFrame limit, continues the
 		// calculations within that limit. Only fields that are still being asked for are calculated.
@@ -417,17 +451,40 @@ namespace FlowPath
 			for (auto it = fields.begin(); it != fields.end();)
 				it = (tick - it->second.lastUsed > idleTicks) ? fields.erase(it) : std::next(it);
 			lastField = nullptr;
+			builtThisFrame = 0;
+			++question; // (a new frame: nothing is in use)
 			for (auto it = follows.begin(); it != follows.end();)
 				it = (tick - it->second.used > idleTicks) ? follows.erase(it) : std::next(it);
 			if (cellsPerFrame == 0)
 				return; // fields are calculated in full when they are asked for
 
 			std::size_t left = cellsPerFrame;
+			// The fields to work on (forgetting fields to make room must not disturb the walk through them)
+			std::vector<Field*> todo;
 			for (auto& kv : fields)
 			{
 				Field& f = kv.second;
 				// A calculation under way is finished; a new one is only started for a field asked for just now.
-				if (!f.building && (!f.NeedsBuild(map) || tick - f.lastUsed > 1)) continue;
+				if (f.building || (f.NeedsBuild(map) && tick - f.lastUsed <= 1)) todo.push_back(&f);
+			}
+			// Calculations under way first: finishing them frees their working memory
+			std::stable_partition(todo.begin(), todo.end(), [](const Field* f) { return f->building; });
+			// All of them count as in use while this runs, so making room for one never forgets another in the list
+			++question;
+			for (Field* const pf : todo) pf->question = question;
+			bool started = false;
+			for (Field* const pf : todo)
+			{
+				Field& f = *pf;
+				started |= f.building;
+				// A new calculation only starts if it fits in the memory, or if nothing else is being worked out
+				// (so at least one path always gets on); otherwise it waits for a later frame
+				if (!f.building && !MakeRoom(f))
+				{
+					memoryFullTick = tick;
+					if (started) continue;
+				}
+				started = true;
 				const std::size_t used = f.Step(map, left);
 				left = used < left ? left - used : 0;
 				if (left == 0) break;
@@ -456,6 +513,10 @@ namespace FlowPath
 		std::unordered_map<std::uint64_t, CrowdWait> crowdWait;
 		FieldKey lastRecorded;
 		Field* lastField = nullptr;            // the field Get() returned last (forgotten whenever a field is)
+		// Counts questions (each public Query..., CrowdReached, Acquire, and each frame): the fields one uses are
+		// marked with its number and never forgotten while it runs (see ForgetOne)
+		std::uint64_t question = 0;
+		std::size_t builtThisFrame = 0;        // cells worked out in this frame (see Build)
 		FieldKey lastFieldKey;
 		// "Update moving targets every N frames": per target object and size class, the cell its path currently leads to
 		struct Follow { int cx = 0, cy = 0; std::uint64_t switched = 0, used = 0; };
@@ -529,18 +590,20 @@ namespace FlowPath
 			return key;
 		}
 
-		// The remembered field for a key, made if it is new. `keep` is never forgotten to make room.
-		Field& Get(const FieldKey& key, float snappedRadius, const Field* keep = nullptr)
+		// The remembered field for a key, made if it is new. Fields used by the current question are never forgotten
+		// to make room (see MakeRoom), so references to them stay good until the question is answered.
+		Field& Get(const FieldKey& key, float snappedRadius)
 		{
 			if (lastField && key == lastFieldKey) // (the same field is usually asked many times in a row)
 			{
 				lastField->lastUsed = tick;
+				lastField->question = question;
 				return *lastField;
 			}
 			auto it = fields.find(key);
 			if (it == fields.end())
 			{
-				while (fields.size() >= FieldLimit() && EvictOldest(keep)) {}
+				while (fields.size() >= FieldLimit() && ForgetOne()) {}
 				it = fields.emplace(key, Field()).first;
 				Field& f = it->second;
 				f.radius = snappedRadius;
@@ -552,12 +615,63 @@ namespace FlowPath
 				}
 			}
 			it->second.lastUsed = tick;
+			it->second.question = question;
 			lastField = &it->second;
 			lastFieldKey = key;
 			return it->second;
 		}
 
-		void Build(Field& f) { if (cellsPerFrame == 0) f.Step(map, 0); }
+		// Works the field out now (unless the calculations are spread over frames: then Update() does).
+		void Build(Field& f)
+		{
+			if (cellsPerFrame != 0) return;
+			if (!f.building && f.NeedsBuild(map))
+			{
+				// While the memory is full, only a few calculations per frame: the others wait for the next one
+				if (memoryFullTick == tick && builtThisFrame >= (std::size_t)fullMemoryBuildsPerFrame * map.CellCount()) return;
+				MakeRoom(f);
+			}
+			builtThisFrame += f.Step(map, 0);
+		}
+
+		// Before a calculation of f starts: forgets other fields until what it will take fits in memoryBudget.
+		// Never one used by the current question (f among them); so one question may still need more than the
+		// budget, e.g. a single path larger than it, and then gets it. Returns whether it fits.
+		bool MakeRoom(const Field& f)
+		{
+			const std::size_t cells = map.CellCount();
+			std::size_t need = cells * f.BuildBytesPerCell() + (f.ready ? 0 : cells * f.KeptBytesPerCell());
+			if (!map.HasCostMap(f.radius)) need += cells * sizeof(float);
+			while (PathMemory() + need > memoryBudget)
+				if (!ForgetOne()) return false;
+			return true;
+		}
+
+		// Forgets one field to make room. Fields used by the current question are never forgotten. Of the others,
+		// first the ones nobody asked for in this frame or the last (the longest unused first), then the ones being
+		// worked out or standing in for one that is, and only then ones in use: that means the memory is full
+		// (memoryFullTick). Returns false if there was nothing to forget.
+		bool ForgetOne()
+		{
+			std::vector<FieldKey> standIns;
+			for (const auto& kv : lastReady) standIns.push_back(kv.second);
+			auto best = fields.end();
+			int bestTier = 3;
+			for (auto it = fields.begin(); it != fields.end(); ++it)
+			{
+				const Field& f = it->second;
+				if (f.question == question) continue;
+				const bool recent = f.lastUsed + 1 >= tick;
+				const bool needed = f.building || std::find(standIns.begin(), standIns.end(), it->first) != standIns.end();
+				const int tier = recent ? 2 : (needed ? 1 : 0);
+				if (tier < bestTier || (tier == bestTier && f.lastUsed < best->second.lastUsed)) { best = it; bestTier = tier; }
+			}
+			if (best == fields.end()) return false;
+			if (bestTier == 2) memoryFullTick = tick;
+			fields.erase(best);
+			lastField = nullptr;
+			return true;
+		}
 
 		// The field to answer from: this one once it is ready, otherwise the previous one of the same kind (being
 		// calculated over several frames: steering a few cells out of date beats leaving everybody without a
@@ -616,7 +730,7 @@ namespace FlowPath
 					}
 				}
 			}
-			Field& f = Get(key, snapped, crowdField);
+			Field& f = Get(key, snapped);
 			Build(f);
 			const Field* const use = Ready(key, f);
 			if (!use) return Sample();
@@ -788,7 +902,7 @@ namespace FlowPath
 			fleeKey.extra = (int)std::lround(fs.stretch * 100.f);
 			if (threatKey.kind == FieldKind::Nearest) { fleeKey.x = threatKey.x; fleeKey.y = -1; } // (y = -1: never a cell)
 			else { fleeKey.x = threatKey.x; fleeKey.y = threatKey.y; }
-			Field& flee = Get(fleeKey, snapped, &threat);
+			Field& flee = Get(fleeKey, snapped);
 			PrepareFlee(flee, threat, (float)fs.safeCells, fs.stretch);
 			Build(flee);
 
@@ -880,16 +994,24 @@ namespace FlowPath
 			return true;
 		}
 
-		// Forgets the least recently used field (never `keep`). Returns false if there was nothing to forget.
-		bool EvictOldest(const Field* keep)
-		{
-			auto oldest = fields.end();
-			for (auto it = fields.begin(); it != fields.end(); ++it)
-				if (&it->second != keep && (oldest == fields.end() || it->second.lastUsed < oldest->second.lastUsed)) oldest = it;
-			if (oldest == fields.end()) return false;
-			fields.erase(oldest);
-			lastField = nullptr;
-			return true;
-		}
 	};
+
+	// The status lines at the top left of the on-screen debug drawing (frame coordinates x, y): how many paths are
+	// remembered and how much memory they use (red while it is full), and what the pathfinder had to change.
+	inline void CollectDebugStatus(const System& s, int x, int y, std::vector<DebugFill>& out)
+	{
+		const Rgba white{ 255, 255, 255, 255 }, red{ 255, 70, 70, 255 }, yellow{ 255, 210, 0, 255 };
+		const bool full = s.MemoryFull();
+		char line[128];
+		std::snprintf(line, sizeof line, "PATHS %zu  MEMORY %.1f/%.0f MB", s.fields.size(), s.PathMemory() / 1048576.0, s.memoryBudget / 1048576.0);
+		CollectDebugText(x, y, line, full ? red : white, out);
+		const int step = DebugCharHeight + 4;
+		if (full)
+			CollectDebugText(x, y += step, "PATH MEMORY LIMIT REACHED: PATHS RECALCULATED EVERY FRAME", red, out);
+		if (s.map.cellSize != s.map.requestedCellSize)
+		{
+			std::snprintf(line, sizeof line, "CELL SIZE RAISED FROM %.0f TO %.0f (MAP TOO BIG)", s.map.requestedCellSize, s.map.cellSize);
+			CollectDebugText(x, y += step, line, yellow, out);
+		}
+	}
 }

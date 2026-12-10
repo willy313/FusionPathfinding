@@ -201,4 +201,32 @@ int Extension::HasPathAt(float ax, float ay, float bx, float by, float radius)
 
 int Extension::MapWidth() { return sys.map.width; }
 int Extension::MapHeight() { return sys.map.height; }
-int Extension::CellSize() { return (int)sys.map.cellSize; }
+int Extension::CellSize() { return (int)sys.map.cellSize; } // the size used: raised if the map would be too big
+
+///
+/// PERFORMANCE
+///
+
+// The memory the remembered paths and their cell costs use, in MB (at most 64, except for a moment while one path
+// that needs more is worked out)
+float Extension::PathMemory()
+{
+	FP_TRY
+	return (float)(sys.PathMemory() / 1048576.0);
+	FP_CATCH("PathMemory", 0.f)
+}
+int Extension::RememberedPaths() { return (int)sys.fields.size(); }
+
+///
+/// PATHFINDER DEBUG
+///
+
+// In "On warning": the warning that triggered it. Elsewhere: the latest warning ("" if there was none).
+const TCHAR* Extension::LastWarning()
+{
+	std::string text;
+	FP_TRY
+	text = currentWarning.empty() ? FlowLog::Log::Get().Last() : currentWarning;
+	FP_CATCH("LastWarning", Runtime.CopyString(_T("")))
+	return Runtime.CopyString(DarkEdif::UTF8ToTString(text).c_str());
+}

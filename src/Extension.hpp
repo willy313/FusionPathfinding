@@ -101,6 +101,11 @@ public:
 	// until they flee again or "Stop fleeing" is used; "has reached its fleeing destination" is true while they stay there.
 	struct FleeEnd { float x, y; };
 	std::unordered_map<int, FleeEnd> fleeReached;
+	// "On warning": how many of the warnings (FlowLog) this object has triggered it for, and the one being triggered
+	int warningsSeen = 0;
+	std::uint64_t nextMemoryWarning = 0; // (frame)
+	std::string currentWarning;
+	void ReportWarnings();
 
 	// ======================================
 	// Shared by actions, conditions and expressions (Extension.cpp)
@@ -231,6 +236,8 @@ public:
 	// Pathfinder: line of sight
 	bool ObjectCanSeeObject(int objectListA, int objectListB, int distance);
 	bool LineOfSightBetweenPositions(int x1, int y1, int x2, int y2);
+	// Pathfinder debug
+	bool OnWarning();
 
 	// Expressions (Expressions.cpp)
 	// Obstacles
@@ -258,6 +265,11 @@ public:
 	int MapWidth();
 	int MapHeight();
 	int CellSize();
+	// Performance
+	float PathMemory();
+	int RememberedPaths();
+	// Pathfinder debug
+	const TCHAR* LastWarning();
 
 	// Runs every tick of Fusion's runtime, can be toggled off and back on
 	REFLAG Handle();

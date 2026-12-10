@@ -40,6 +40,22 @@ int main()
 	const int before = L.Count();
 	CHECK(Fine() == 2.5f && L.Count() == before, "nothing is warned when nothing goes wrong");
 
+	// "On warning": each object goes through the warnings that came since it started, once each, in order
+	int seenA = L.Count(), seenB = L.Count();
+	std::string w;
+	CHECK(!L.Next(seenA, w), "no new warning: nothing to trigger");
+	Warn("test.q1", "one"); Warn("test.q2", "two");
+	std::string got;
+	while (L.Next(seenA, w)) got += w + ";";
+	CHECK(got == "one;two;", "each new warning is given once, in order");
+	CHECK(L.Next(seenB, w) && w == "one", "another object goes through the same warnings on its own");
+	CHECK(!L.Next(seenA, w), "a warning already given is not given again");
+	static std::string keys[100]; // (each a warning of its own: the key is compared by address)
+	for (int i = 0; i < 100; ++i) { keys[i] = "q" + std::to_string(i); Warn(keys[i].c_str(), "queued %d", i); }
+	int n = 0; std::string first;
+	while (L.Next(seenA, w)) { if (n++ == 0) first = w; }
+	CHECK(n == (int)Log::MaxKept && first == "queued 36", "after a burst of warnings, only the latest MaxKept are given");
+
 	printf(fails ? "%d FAILURES\n" : "ALL LOGGER TESTS PASSED\n", fails);
 	return fails ? 1 : 0;
 }

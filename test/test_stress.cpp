@@ -52,6 +52,37 @@ int main()
 		CHECK(Finite(b) && s.map.cellSize > 0.f && std::isfinite(s.map.originX), "a cell size or origin that is not a number is replaced");
 	}
 
+	// ---- A huge frame with tiny cells: the cells are made bigger, the map still covers the whole frame ----------
+	{
+		System s;
+		s.ResizeMap(20000, 15000, 2.f, 0.f, 0.f); // a 40000 x 30000 px frame in 2 px cells: 300 million cells asked for
+		const Map& m = s.map;
+		printf("      40000 x 30000 px in 2 px cells: cells raised to %.0f px, %d x %d cells\n", m.cellSize, m.width, m.height);
+		CHECK(m.requestedCellSize == 2.f && m.cellSize > 2.f && m.cellSize == std::floor(m.cellSize), "the cell size is raised to a whole number of pixels");
+		CHECK(m.CellCount() <= Map::MaxCells, "the raised map stays within the cell limit");
+		CHECK(m.width * m.cellSize >= 40000.f && m.height * m.cellSize >= 30000.f, "the raised map still covers the whole frame");
+		CHECK((m.width - 1) * m.cellSize < 40000.f && (m.height - 1) * m.cellSize < 30000.f, "and not much more");
+		System smaller; smaller.ResizeMap(20000, 15000, m.cellSize - 1.f, 0.f, 0.f);
+		CHECK(smaller.map.cellSize > m.cellSize - 1.f, "the raised cell size is the smallest that fits");
+		const Sample a = s.Query(100.f, 100.f, 39000.f, 29000.f, 8.f);
+		CHECK(a.reachable && Finite(a), "the raised map gives directions across the frame");
+		System ok; ok.ResizeMap(1000, 1000, 2.f, 0.f, 0.f);
+		CHECK(ok.map.cellSize == 2.f && ok.map.width == 1000, "a map within the limit keeps the cell size asked for");
+		System tall; tall.ResizeMap(1, 200000, 1.f, 0.f, 0.f); // too long a side, though few cells
+		CHECK(tall.map.height <= Map::MaxSide && tall.map.height * tall.map.cellSize >= 200000.f, "a side too long for the map gets bigger cells too");
+	}
+
+	// ---- Terrain areas added at a new position every frame: at most 1000, the oldest is replaced -------------------
+	{
+		System s; s.ResizeMap(100, 100, 16.f, 0.f, 0.f);
+		const auto at = [](float x) { TerrainArea a; a.x0 = x; a.y0 = 0.f; a.x1 = x + 8.f; a.y1 = 8.f; a.multiplier = 2.f; return a; };
+		for (int i = 0; i < 5000; ++i) s.map.AddTerrainArea(at((float)(i % 1600)));
+		CHECK(s.map.PositionAreaCount() == Map::MaxPositionAreas, "terrain areas added at new positions stop at the limit");
+		bool newest = false, oldest = false;
+		for (const auto& kv : s.map.terrain) { newest |= kv.second.first.x0 == (float)(4999 % 1600); oldest |= kv.second.first.x0 == (float)(3999 % 1600); }
+		CHECK(newest && !oldest, "past the limit, the newest areas are kept and the oldest replaced");
+	}
+
 	// ---- A completely blocked map, or a mover too big for anything --------------------------------------------
 	{
 		System s; s.ResizeMap(400, 300, 4.f, 0.f, 0.f);
