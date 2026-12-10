@@ -90,6 +90,15 @@
 				[
 					13,
 					"Remove all personal space"
+				],
+				"Separator",
+				[
+					29,
+					"Make object flee from object"
+				],
+				[
+					30,
+					"Stop object fleeing"
 				]
 			],
 			[
@@ -199,9 +208,23 @@
 			],
 			"Separator",
 			[
-				8,
+				10,
+				"Fleeing",
+				true
+			],
+			[
+				10,
+				"Object is fleeing"
+			],
+			"Separator",
+			[
+				9,
 				"Line of sight",
 				true
+			],
+			[
+				9,
+				"Object can see object"
 			],
 			[
 				8,
@@ -226,6 +249,10 @@
 					"Direction to nearest object"
 				],
 				"Separator",
+				[
+					21,
+					"Direction of a fleeing object"
+				],
 				[
 					19,
 					"Direction away from object (flee)"
@@ -605,6 +632,36 @@
 						"Distance by path in pixels (0 = no limit)"
 					]
 				]
+			},
+			{
+				"Title": "Make %0 flee from %1 (safe distance %2 px, stretch %3)",
+				"Parameters": [
+					[
+						"Object",
+						"Objects that flee"
+					],
+					[
+						"Object",
+						"The threat (all its instances count)"
+					],
+					[
+						"Integer",
+						"Safe distance by path in pixels (0 = as far away as possible)"
+					],
+					[
+						"Float",
+						"Stretch (1 = straight away; 1.5 to 2 = may slip past the threat)"
+					]
+				]
+			},
+			{
+				"Title": "Stop %0 fleeing",
+				"Parameters": [
+					[
+						"Object",
+						"Objects that should stop fleeing"
+					]
+				]
 			}
 		],
 		"Conditions": [
@@ -763,6 +820,34 @@
 					[
 						"Integer",
 						"Y of the second position"
+					]
+				]
+			},
+			{
+				"Title": "%o : %0 can see %1 (within %2 px)",
+				"Triggered": false,
+				"Parameters": [
+					[
+						"Object",
+						"Objects that look"
+					],
+					[
+						"Object",
+						"Objects to look for"
+					],
+					[
+						"Integer",
+						"Distance in pixels (0 = any distance)"
+					]
+				]
+			},
+			{
+				"Title": "%o : %0 is fleeing",
+				"Triggered": false,
+				"Parameters": [
+					[
+						"Object",
+						"Objects that may be fleeing"
 					]
 				]
 			}
@@ -1063,6 +1148,20 @@
 					[
 						"Float",
 						"Stretch (1 = straight away; 1.5 to 2 = may slip past the threat)"
+					],
+					[
+						"Integer",
+						"Directions (4, 8, 16, 32 or 360)"
+					]
+				]
+			},
+			{
+				"Title": "FleeingDirection(",
+				"Returns": "Float",
+				"Parameters": [
+					[
+						"Integer",
+						"Fixed value of the object that flees"
 					],
 					[
 						"Integer",

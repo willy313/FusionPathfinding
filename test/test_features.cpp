@@ -271,6 +271,39 @@ int main()
 		CHECK(ms < 200.0, "a flee field on a 300x200 map is quick");
 	}
 
+	// ---- Fleeing from all instances of a threat, and seeing objects ----------------------------------------------
+	{
+		System s; s.ResizeMap(60, 40, 16.f, 0.f, 0.f);
+		// Two grenades left and right of the object: running from both leads up or down, never towards the other one
+		std::vector<Target> grenades = { { 1, 300.f, 320.f }, { 2, 660.f, 320.f } };
+		Sample f = s.QueryFleeMany(480.f, 330.f, 8.f, 3, grenades, 400.f, 1.2f);
+		CHECK(f.reachable && !f.safe && std::fabs(f.vec.y) > 0.7f, "between two threats, fleeing leads away from both");
+		const Sample one = s.QueryFlee(420.f, 330.f, 300.f, 320.f, 8.f, 400.f, 1.2f);
+		CHECK(one.reachable && one.vec.x > 0.5f, "(with one threat only it would run straight towards the other)");
+		f = s.QueryFleeMany(480.f, 30.f, 8.f, 3, grenades, 100.f, 1.2f);
+		CHECK(f.safe && f.vec.x == 0.f && f.vec.y == 0.f, "far from every threat: safe");
+		std::vector<Target> none;
+		f = s.QueryFleeMany(480.f, 330.f, 8.f, 4, none, 300.f, 1.2f);
+		CHECK(f.safe, "no threats at all: safe");
+		const Vec2 end = Walk(470.f, 330.f, 3000, 2.f, [&](float x, float y) { return s.QueryFleeMany(x, y, 8.f, 3, grenades, 250.f, 1.5f); });
+		const Sample after = s.QueryFleeMany(end.x, end.y, 8.f, 3, grenades, 250.f, 1.5f);
+		CHECK(after.safe, "walking away ends at the safe distance from both threats");
+		CHECK(!s.QueryFleeMany(NaN, 1.f, 8.f, 3, grenades, 250.f, 1.5f).reachable, "a position that is not a number gives no direction");
+		// A threat that moves is followed
+		grenades[1].x = 520.f;
+		s.Update();
+		f = s.QueryFleeMany(600.f, 330.f, 8.f, 3, grenades, 400.f, 1.2f);
+		CHECK(f.reachable && f.vec.x > 0.3f, "a threat that moved is followed");
+
+		// Seeing an object: like line of sight, but an object pressed against a wall still sees and is seen
+		System v; v.ResizeMap(40, 30, 16.f, 0.f, 0.f);
+		Wall(v.map, 20, 0, 20, 25);
+		CHECK(!v.CanSee(100.f, 100.f, 500.f, 100.f), "a wall in between: not seen");
+		CHECK(v.CanSee(100.f, 100.f, 322.f, 100.f), "a grenade lying in the wall's cell is still seen from its side");
+		CHECK(!v.CanSee(100.f, 100.f, 340.f, 100.f), "but not through the wall from the other side");
+		CHECK(v.CanSee(322.f, 450.f, 100.f, 450.f) && !v.CanSee(NaN, 1.f, 2.f, 3.f), "an object against a wall sees out; values that are not numbers see nothing");
+	}
+
 	printf(fails ? "\n%d FAILED\n" : "\nALL FEATURE TESTS PASSED\n", fails);
 	return fails ? 1 : 0;
 }

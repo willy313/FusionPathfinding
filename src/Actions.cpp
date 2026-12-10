@@ -442,6 +442,55 @@ void Extension::SetMaxChaseDistance(int pixels)
 	FP_CATCH_VOID("SetMaxChaseDistance")
 }
 
+// Makes the picked instances flee from every instance of the threat object (see FleeingDirection in Expressions.cpp).
+// Doing it again while they flee only updates the settings. They stop by themselves once safe.
+void Extension::MakeObjectsFlee(RunObject*, RunObject*, int safeDistance, float stretch)
+{
+	FlowLog::Mark(FlowLog::C_MakeFlee, safeDistance, 0, stretch);
+	FP_TRY
+#ifdef _WIN32
+	Runtime.CancelRepeatingObjectAction();
+	const short oil = Runtime.GetOIListIndexFromObjectParam(0);
+	const short threat = Runtime.GetOIListIndexFromObjectParam(1);
+	if (oil == -1 || threat == -1)
+	{
+		FlowLog::Warn("FleeNone", "Make object flee: the %s has no instances at the moment, ignored", oil == -1 ? "object that should flee" : "threat");
+		return;
+	}
+	if (safeDistance < 0)
+		FlowLog::Warn("FleeSafeDistance", "Make object flee: safe distance %d is negative, 0 (as far away as possible) is used", safeDistance);
+	const FleeState state = { threat, (float)(std::max)(safeDistance, 0), stretch };
+	for (auto pObj : DarkEdif::ObjectIterator(rhPtr, oil, DarkEdif::Selection::Implicit))
+	{
+		HeaderObject* const ho = pObj ? pObj->get_rHo() : nullptr;
+		if (ho)
+			fleeing[ho->GetFixedValue()] = state;
+	}
+#else
+	(void)safeDistance; (void)stretch;
+#endif
+	FP_CATCH_VOID("MakeObjectsFlee")
+}
+
+void Extension::StopObjectsFleeing(RunObject*)
+{
+	FlowLog::Mark(FlowLog::C_StopFlee);
+	FP_TRY
+#ifdef _WIN32
+	Runtime.CancelRepeatingObjectAction();
+	const short oil = Runtime.GetOIListIndexFromObjectParam(0);
+	if (oil == -1)
+		return;
+	for (auto pObj : DarkEdif::ObjectIterator(rhPtr, oil, DarkEdif::Selection::Implicit))
+	{
+		HeaderObject* const ho = pObj ? pObj->get_rHo() : nullptr;
+		if (ho)
+			fleeing.erase(ho->GetFixedValue());
+	}
+#endif
+	FP_CATCH_VOID("StopObjectsFleeing")
+}
+
 // Scales the pathfinding size of objects (their own size = 100). Lower it if gaps your objects visibly fit through
 // count as closed; raise it to keep them further from walls.
 void Extension::SetPathfinderSizePercent(int percent)

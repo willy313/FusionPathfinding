@@ -327,6 +327,8 @@ namespace FlowPath
 		// The destination itself is not usable for this mover (it stands in a wall, or somewhere too narrow for this
 		// size), so the path only leads to the nearest usable spot. The mover still gets a direction towards it.
 		bool targetBlocked = false;
+		// Fleeing only: far enough from the threat by path (or out of its reach), so there is nothing to run from.
+		bool safe = false;
 		// A really clear path: it exists and it leads to the destination itself.
 		bool Clear() const { return reachable && !targetBlocked; }
 	};

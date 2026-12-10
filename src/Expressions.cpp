@@ -229,12 +229,12 @@ const std::vector<FlowPath::Target>* Extension::InstancesOf(int fixedValue, int&
 		instanceListsTick = sys.tick;
 	}
 	for (const InstanceList& l : instanceLists)
-		if (l.oi == oi)
+		if (l.key == oi)
 			return &l.targets;
 
 	// Every instance of the type, picked or not: from the type's first instance along the chain of the next ones
 	InstanceList list;
-	list.oi = oi;
+	list.key = oi;
 	int guard = 0;
 	for (short n = type ? type->get_Object() : (short)-1; n >= 0 && guard < 100000; ++guard)
 	{
@@ -253,6 +253,42 @@ const std::vector<FlowPath::Target>* Extension::InstancesOf(int fixedValue, int&
 	return &instanceLists.back().targets;
 #else
 	(void)fixedValue; (void)groupId;
+	return nullptr;
+#endif
+}
+
+// All instances of the object chosen in an object parameter (an object-list number; a qualifier gives the instances of
+// all its objects), picked or not. Collected once per frame.
+const std::vector<FlowPath::Target>* Extension::InstancesOfList(short objectList)
+{
+#ifdef _WIN32
+	if (instanceListsTick != sys.tick)
+	{
+		instanceLists.clear();
+		instanceListsTick = sys.tick;
+	}
+	const int key = 0x10000 + objectList;
+	for (const InstanceList& l : instanceLists)
+		if (l.key == key)
+			return &l.targets;
+	InstanceList list;
+	list.key = key;
+	if (objectList != -1)
+		for (auto pObj : DarkEdif::ObjectIterator(rhPtr, objectList, DarkEdif::Selection::All))
+		{
+			HeaderObject* const ho = pObj ? pObj->get_rHo() : nullptr;
+			if (!ho)
+				continue;
+			FlowPath::Target t;
+			t.id = ho->GetFixedValue();
+			t.x = (float)ho->get_X();
+			t.y = (float)ho->get_Y();
+			list.targets.push_back(t);
+		}
+	instanceLists.push_back(std::move(list));
+	return &instanceLists.back().targets;
+#else
+	(void)objectList;
 	return nullptr;
 #endif
 }
@@ -325,6 +361,46 @@ float Extension::FleeDirection(int fixedA, int fixedThreat, int safeDistance, fl
 	FP_CATCH("FleeDirection", -1.f)
 }
 
+// ---- Objects told to flee ("Make object flee from object") -----------------------------------------------------------
+// The object runs from every instance of the threat object at once, so it never runs from one into another. It stops
+// fleeing once it is the safe distance away from all of them by path, or when no threat is left.
+
+bool Extension::StillFleeing(int fixedValue, float x, float y, float radius, FlowPath::Sample* answer)
+{
+	const auto it = fleeing.find(fixedValue);
+	if (it == fleeing.end())
+		return false;
+	const FleeState& f = it->second;
+	const std::vector<FlowPath::Target>* const threats = InstancesOfList(f.threatList);
+	const FlowPath::Sample s = threats
+		? sys.QueryFleeMany(x, y, radius, 0x20000 + f.threatList, *threats, f.safeDistance, f.stretch)
+		: FlowPath::Sample();
+	if (!threats || s.safe)
+	{
+		fleeing.erase(it); // safe: fleeing is over
+		return false;
+	}
+	if (answer)
+		*answer = s;
+	return true;
+}
+
+// The direction for an object that was told to flee; once it is safe (or was never told to flee), its own current
+// direction, like Direction once arrived. Use the "is fleeing" condition to choose between this and chasing.
+float Extension::FleeingDirection(int fixedA, int directions)
+{
+	FlowLog::Mark(FlowLog::C_FleeingDirection, fixedA, 0, (float)directions);
+	FP_TRY
+	float ax, ay, ar;
+	int currentDir = -1;
+	if (!Resolve(fixedA, ax, ay, ar, &currentDir))
+		return -1.f;
+	FlowPath::Sample s;
+	StillFleeing(fixedA, ax, ay, ar, &s);
+	return SteerDirection(fixedA, ax, ay, ar, currentDir, s, directions);
+	FP_CATCH("FleeingDirection", -1.f)
+}
+
 float Extension::FleeDirectionAt(float x, float y, float threatX, float threatY, float radius, int safeDistance, float stretch, int directions)
 {
 	FlowLog::Mark(FlowLog::C_FleeDirectionAt, (int)x, (int)y, threatX, threatY);
@@ -390,13 +466,13 @@ const TCHAR* Extension::Diagnostics()
 	std::snprintf(line, sizeof line,
 		"Map: %d x %d cells of %.0f px, %d cells hold obstacles, %d objects added as obstacles, %d areas to avoid\r\n"
 		"Backdrops: %s\r\n"
-		"Pathfinders: size %d%%, %d object types with personal space, %d remembered destinations\r\n"
+		"Pathfinders: size %d%%, %d object types with personal space, %d remembered destinations, %d objects fleeing\r\n"
 		"Performance: destination precision %d, moving targets followed every %d frames, chase distance %s, %s\r\n"
 		"Debug drawing: map %s, %d object types shown, drawing with: %s\r\n"
 		"Log file: %s\r\n----\r\n",
 		sys.map.width, sys.map.height, sys.map.cellSize, ObstacleCells(), (int)objectObstacles.size(), (int)sys.map.areas.size(),
 		backdrops,
-		sizePercent, (int)avoidGroups.size(), (int)sys.fields.size(),
+		sizePercent, (int)avoidGroups.size(), (int)sys.fields.size(), (int)fleeing.size(),
 		sys.precision, sys.followEvery, chase, cells,
 		debugShowMap ? "on" : "off", (int)debugObjects.size(), debugMethodName,
 		logPath.empty() ? "none (kept in memory only)" : logPath.c_str());

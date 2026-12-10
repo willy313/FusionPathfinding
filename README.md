@@ -89,6 +89,8 @@ The drawing is made when Fusion draws the extension object, so objects drawn in 
 | **All objects have a clear path / have reached their destination** | One yes or no for the whole group, e.g. *when all enemies have arrived, open the door*. Does not change which instances are picked |
 | **Path between positions is clear** | The same with positions and a radius you choose |
 | **Position is inside an obstacle** | Checks one position |
+| **Object is fleeing** (Fleeing) | Picks the instances that were told to flee and are not safe yet (see Fleeing). Negated, the ones that are not fleeing |
+| **Object can see object** (Line of sight) | Picks the instances of the first object that see at least one instance of the second within the given distance (0 = any distance): no obstacle on the straight line between their hotspots. The cells the hotspots are in do not count, so a grenade lying against a wall is still seen |
 | **There is a line of sight between two positions** (Line of sight) | No obstacle on the straight line between them. Checked on the map's cells, so it is as fine as the cell size; the line is infinitely thin, so it sees through gaps too narrow to walk through. Positions outside the map are never in sight |
 
 A chasing enemy without flags or an Always event:
@@ -113,6 +115,7 @@ The older "At least one of ... has a clear path / has reached" conditions are no
 | `DirectionToNearest(fixedA, fixedAny, directions)` | Direction for object A to whichever instance of another object is nearest *by path* (around walls, not in a straight line) |
 | `DistanceToNearest(fixedA, fixedAny)` | Path length to that nearest instance; -1 if none can be reached |
 | `NearestTarget(fixedA, fixedAny)` | The Fixed value of that nearest instance (-1 if none), so you can pick it, e.g. to destroy a health pack when it is collected |
+| `FleeingDirection(fixedA, directions)` | Direction for an object that was told to flee (see Fleeing); its own direction once it is safe |
 | `FleeDirection(fixedA, fixedThreat, safeDistance, stretch, directions)` | Direction for object A to run from the threat along real paths, avoiding dead ends (see Fleeing) |
 | `FleeDirectionAt(x, y, threatX, threatY, radius, safeDistance, stretch, directions)` | The same with positions, e.g. to run from an explosion; -1 once safe |
 | `MapWidth`, `MapHeight` (in cells), `CellSize` (pixels), `ObstacleCells`, `RememberedDestinations` | Information for checking your setup |
@@ -123,20 +126,40 @@ The older "At least one of ... has a clear path / has reached" conditions are no
 `DirectionToNearest(Fixed("Enemy"), Fixed("HealthPack"), 360)` sends each enemy to the health pack nearest to it by path. `Fixed("HealthPack")` is one instance, but it stands for **all** instances of HealthPack, picked or not. One path is worked out to all of them together and shared by every object of the same size, so it costs about the same as a path to one object. It is worked out again when a health pack is created, destroyed or moves to another cell. If object A is itself one of the objects looked for, its own instance counts too (distance 0), so use two different objects.
 
 ### Fleeing
-`FleeDirection(Fixed("Civilian"), Fixed("Monster"), 300, 1.2, 32)` leads away from the monster along real paths. The technique is known from roguelike games as a "flee map": it prefers places that are really far from the threat, so a fleeing object does not run into a dead end that only *looks* far away.
-- **Safe distance** (pixels, by path): once the object is this far from the threat, it is safe and `FleeDirection` gives the object's own current direction, like `Direction` does once arrived. 0 = keep running as far away as possible. Places the threat cannot reach at all count as safe.
-- **Stretch** (1 to 10): how willing the object is to slip past the threat to reach better escape routes. 1 = straight away from it, even into a corner; 1.5 to 2 = breaks out sideways. Different enemies can use different values.
+Fleeing leads away from a threat along real paths. The technique is known from roguelike games as a "flee map": it prefers places that are really far from the threat, so a fleeing object does not run into a dead end that only *looks* far away.
+
+The easy way is the action **Make object flee from object** (menu: Pathfinders) with the condition **Object is fleeing**. For example, enemies that see a grenade run from it, and chase the player otherwise:
+
+```
+* Directional pathfinder : Enemy can see Grenade (within 200 px)
+	Directional pathfinder : Make Enemy flee from Grenade (safe distance 300 px, stretch 1.2)
+
+* Directional pathfinder : Enemy is fleeing
+	Enemy : Set direction to FleeingDirection( "Directional pathfinder", Fixed( "Enemy" ), 32 )
+	Enemy : Start
+
+* NOT Directional pathfinder : Enemy is fleeing
++ Directional pathfinder : Enemy has a clear path to Player
+	Enemy : Set direction to Direction( "Directional pathfinder", Fixed( "Enemy" ), Fixed( "Player" ), 32 )
+	Enemy : Start
+
+* NOT Directional pathfinder : Enemy is fleeing
++ NOT Directional pathfinder : Enemy has a clear path to Player
+	Enemy : Stop
+
+* NOT Directional pathfinder : Enemy is fleeing
++ Directional pathfinder : Enemy has reached Player (within 64 px)
+	Enemy : Stop
+```
+
+- **All instances of the threat count:** an enemy runs from every grenade at once, so it never runs from one into another. Grenades thrown later count too.
+- **Fleeing ends by itself** once the object is the safe distance away from all of them by path, or when no threat is left (the grenades exploded). **Stop object fleeing** ends it at once. Doing the action again while the object flees only updates the settings.
+- **Safe distance** (pixels, by path): 0 = keep running as far away as possible, until the threat is gone or Stop is used. Places the threat cannot reach at all count as safe.
+- **Stretch** (1 to 10): how willing the object is to slip past the threat to reach better escape routes. 1 = straight away from it, even into a corner; 1.5 to 2 = breaks out sideways. Different enemies can use different values, for example an alterable value.
 - Personal space applies to fleeing objects too.
-- Cost: about one and a half to three normal paths, shared by every object of the same size fleeing from the same threat with the same settings.
+- Cost: about one and a half to three normal paths, shared by every object of the same size fleeing from the same threat with the same settings. The fleeing state is forgotten when the object is destroyed or the frame ends.
 
-Your own events decide when to flee, for example:
-
-```
-* PathDistance("Directional pathfinder", Fixed("Civilian"), Fixed("Monster")) < 200
-    Civilian : Set direction to FleeDirection("Directional pathfinder", Fixed("Civilian"), Fixed("Monster"), 300, 1.2, 32)
-```
-
-A safe distance (300) larger than the distance that starts the fleeing (200) keeps objects from switching back and forth at the edge.
+**Without the action:** `FleeDirection(Fixed("Civilian"), Fixed("Monster"), 300, 1.2, 32)` gives the same direction straight away, from one object, and `FleeDirectionAt(...)` from a position such as an explosion. Once safe, `FleeDirection` gives the object's own direction and `FleeDirectionAt` gives -1. Your own events then decide when to flee; use a safe distance larger than the distance that starts the fleeing, so objects don't switch back and forth at the edge.
 
 ## Performance (menu: Performance, or the properties)
 The expensive moment is when a target moves into another cell, because the path to it has to be worked out again. These settings make that happen less often or cost less. The defaults change nothing.

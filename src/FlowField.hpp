@@ -152,40 +152,48 @@ namespace FlowPath
 			if (std::isnan(ax) || std::isnan(ay) || std::isnan(tx) || std::isnan(ty)) return Sample();
 			ax = SafeCoordinate(ax); ay = SafeCoordinate(ay); tx = SafeCoordinate(tx); ty = SafeCoordinate(ty);
 			if (!(radiusPx > 0.f)) radiusPx = 0.f;
-			const float safe = (std::isfinite(safeDistance) && safeDistance > 0.f) ? safeDistance : 0.f;
-			const float k = std::isfinite(stretch) ? (std::min)((std::max)(stretch, 1.f), 10.f) : 1.f;
 			map.Refresh();
 			int cls; float snapped;
 			SizeClass(radiusPx, cls, snapped);
-			const int safeCells = safe > 0.f ? (int)(std::min)(std::ceil(safe / map.cellSize), 1.0e7f) : 0;
-
+			const FleeSettings fs = MakeFleeSettings(safeDistance, stretch);
 			// The threat's own field, out to a little beyond the safe distance
 			FieldKey threatKey = SingleKey(tx, ty, cls, threatId);
-			threatKey.range = safeCells > 0 ? safeCells + 2 + (precision > 1 ? precision : 0) : 0;
+			threatKey.range = fs.threatRange;
 			Field& threat = Get(threatKey, snapped);
 			Build(threat);
-			// ... and the flee field made from it
-			FieldKey fleeKey = threatKey;
-			fleeKey.kind = FieldKind::Flee; fleeKey.range = safeCells; fleeKey.extra = (int)std::lround(k * 100.f);
-			Field& flee = Get(fleeKey, snapped, &threat);
-			PrepareFlee(flee, threat, (float)safeCells, k);
-			Build(flee);
+			return FleeFrom(threatKey, threat, ax, ay, cls, snapped, fs);
+		}
 
-			const Field* const t = Ready(threatKey, threat);
-			if (!t) return Sample();
-			const Sample fromThreat = SampleField(map, *t, ax, ay, Aim());
-			if (!fromThreat.reachable || (safe > 0.f && fromThreat.distance >= safe))
-			{
-				Sample s; // safe
-				s.reachable = true; s.atTarget = true; s.distance = fromThreat.distance;
-				return s;
-			}
-			const Field* const fl = Ready(fleeKey, flee);
-			if (!fl) return Sample();
-			Sample s = SampleField(map, *fl, ax, ay, Aim());
-			s.distance = fromThreat.distance;
-			s.atTarget = s.reachable && s.vec.x == 0.f && s.vec.y == 0.f; // nowhere better to go: cornered, or settled
-			return s;
+		// The same, away from several threats at once (all instances of an object): the threat's field is the field to
+		// the nearest of them, so an object never runs from one threat into another. groupId names the set of threats
+		// (the extension uses the object type); it must not be shared with QueryNearest groups of other settings.
+		Sample QueryFleeMany(float ax, float ay, float radiusPx, int groupId, const std::vector<Target>& threats, float safeDistance, float stretch)
+		{
+			if (std::isnan(ax) || std::isnan(ay)) return Sample();
+			ax = SafeCoordinate(ax); ay = SafeCoordinate(ay);
+			if (!(radiusPx > 0.f)) radiusPx = 0.f;
+			map.Refresh();
+			int cls; float snapped;
+			SizeClass(radiusPx, cls, snapped);
+			const FleeSettings fs = MakeFleeSettings(safeDistance, stretch);
+			FieldKey threatKey; threatKey.kind = FieldKind::Nearest; threatKey.cls = cls; threatKey.x = groupId;
+			threatKey.y = 1; // (apart from the QueryNearest field of the same group, which has its own range)
+			threatKey.range = fs.threatRange;
+			Field& threat = Get(threatKey, snapped);
+			HandOverSeeds(threat, threats);
+			Build(threat);
+			return FleeFrom(threatKey, threat, ax, ay, cls, snapped, fs);
+		}
+
+		// Whether nothing on the map stands between two objects: like LineOfSight, but the cells the two positions are
+		// in do not count, so an object pressed against a wall (its hotspot in a wall cell) can still see and be seen.
+		bool CanSee(float x0, float y0, float x1, float y1)
+		{
+			map.Refresh();
+			if (!std::isfinite(x0) || !std::isfinite(y0) || !std::isfinite(x1) || !std::isfinite(y1)) return false;
+			const int c0 = map.InBounds(map.CellX(x0), map.CellY(y0)) ? map.Index(map.CellX(x0), map.CellY(y0)) : -1;
+			const int c1 = map.InBounds(map.CellX(x1), map.CellY(y1)) ? map.Index(map.CellX(x1), map.CellY(y1)) : -1;
+			return LineIsClear(map, x0, y0, x1, y1, [&](int i) { return i != c0 && i != c1 && map.obstacle[i] != 0; });
 		}
 
 		// Whether nothing on the map stands between two positions (see LineIsClear in PathMap.hpp).
@@ -466,6 +474,46 @@ namespace FlowPath
 		}
 
 		// ---- Flee fields ----
+		struct FleeSettings { float safe; float stretch; int safeCells; int threatRange; };
+		FleeSettings MakeFleeSettings(float safeDistance, float stretch) const
+		{
+			FleeSettings fs;
+			fs.safe = (std::isfinite(safeDistance) && safeDistance > 0.f) ? safeDistance : 0.f;
+			fs.stretch = std::isfinite(stretch) ? (std::min)((std::max)(stretch, 1.f), 10.f) : 1.f;
+			fs.safeCells = fs.safe > 0.f ? (int)(std::min)(std::ceil(fs.safe / map.cellSize), 1.0e7f) : 0;
+			fs.threatRange = fs.safeCells > 0 ? fs.safeCells + 2 + (Precision() > 1 ? Precision() : 0) : 0;
+			return fs;
+		}
+
+		// The answer for an object at (ax, ay) fleeing from the threat field `threat` (see QueryFlee).
+		Sample FleeFrom(const FieldKey& threatKey, Field& threat, float ax, float ay, int cls, float snapped, const FleeSettings& fs)
+		{
+			FieldKey fleeKey; fleeKey.kind = FieldKind::Flee; fleeKey.cls = cls; fleeKey.range = fs.safeCells;
+			fleeKey.extra = (int)std::lround(fs.stretch * 100.f);
+			if (threatKey.kind == FieldKind::Nearest) { fleeKey.x = threatKey.x; fleeKey.y = -1; } // (y = -1: never a cell)
+			else { fleeKey.x = threatKey.x; fleeKey.y = threatKey.y; }
+			Field& flee = Get(fleeKey, snapped, &threat);
+			PrepareFlee(flee, threat, (float)fs.safeCells, fs.stretch);
+			Build(flee);
+
+			// Safe already? Judged on the threat's own field
+			const Field* const t = threatKey.kind == FieldKind::Nearest ? (threat.ready ? &threat : nullptr) : Ready(threatKey, threat);
+			if (!t) return Sample();
+			const Sample fromThreat = SampleField(map, *t, ax, ay, Aim());
+			if (!fromThreat.reachable || (fs.safe > 0.f && fromThreat.distance >= fs.safe))
+			{
+				Sample s;
+				s.reachable = true; s.atTarget = true; s.safe = true; s.distance = fromThreat.distance;
+				return s;
+			}
+			const Field* const fl = Ready(fleeKey, flee);
+			if (!fl) return Sample();
+			Sample s = SampleField(map, *fl, ax, ay, Aim());
+			s.distance = fromThreat.distance;
+			s.atTarget = s.reachable && s.vec.x == 0.f && s.vec.y == 0.f; // nowhere better to go: cornered, or settled
+			return s;
+		}
+
 		// Known from roguelike games as a "flee map". Start from the threat's field, where each cell holds its distance
 		// from the threat, D. Turn it upside down and stretch it: every cell starts at stretch * (safe - D), so the
 		// cells farthest from the threat start lowest, and every cell at the safe distance or beyond (or out of the

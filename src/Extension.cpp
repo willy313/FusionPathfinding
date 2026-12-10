@@ -53,6 +53,8 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 	LinkAction(26, SetDestinationPrecision);
 	LinkAction(27, SetMovingTargetUpdate);
 	LinkAction(28, SetMaxChaseDistance);
+	LinkAction(29, MakeObjectsFlee);
+	LinkAction(30, StopObjectsFleeing);
 
 	LinkCondition(0, PositionIsObstacle);
 	LinkCondition(1, PathBetweenObjectsIsClear);
@@ -63,6 +65,8 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 	LinkCondition(6, ObjectHasClearPath);
 	LinkCondition(7, ObjectHasReached);
 	LinkCondition(8, LineOfSightBetweenPositions);
+	LinkCondition(9, ObjectCanSeeObject);
+	LinkCondition(10, ObjectIsFleeing);
 
 	LinkExpression(0, Direction);
 	LinkExpression(1, DirectionAt);
@@ -85,6 +89,7 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 	LinkExpression(18, NearestTarget);
 	LinkExpression(19, FleeDirection);
 	LinkExpression(20, FleeDirectionAt);
+	LinkExpression(21, FleeingDirection);
 
 	// Properties set in the Fusion editor
 	const int cell = (std::max)(2, (int)edPtr->Props.GetPropertyNum("Pathfinding resolution: cell size (pixels)"sv));
@@ -141,6 +146,8 @@ void Extension::ForgetDestroyedObjects()
 			gone.push_back(area.first);
 	for (const int key : gone)
 		sys.map.RemoveArea(key);
+	for (auto it = fleeing.begin(); it != fleeing.end();)
+		it = Runtime.RunObjPtrFromFixed(it->first) ? std::next(it) : fleeing.erase(it);
 #endif
 }
 

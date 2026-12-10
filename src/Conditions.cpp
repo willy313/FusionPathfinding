@@ -205,3 +205,55 @@ bool Extension::LineOfSightBetweenPositions(int x1, int y1, int x2, int y2)
 	return sys.LineOfSight((float)x1, (float)y1, (float)x2, (float)y2);
 	FP_CATCH("LineOfSightBetweenPositions", false)
 }
+
+// Picks the instances of the first object that can see at least one instance of the second (picked ones, or all when
+// none were picked in this event) within `distance` pixels (0 = any distance): no obstacle on the straight line
+// between their hotspots. The cells the two hotspots are in do not count, so a grenade lying against a wall is seen.
+bool Extension::ObjectCanSeeObject(int objectListA, int objectListB, int distance)
+{
+	FlowLog::Mark(FlowLog::C_CondCanSee, objectListA, objectListB, (float)distance);
+	FP_TRY
+#ifdef _WIN32
+	struct Seen { HeaderObject* ho; float x, y; };
+	std::vector<Seen> others;
+	for (auto pB : DarkEdif::ObjectIterator(rhPtr, (short)objectListB, DarkEdif::Selection::Implicit))
+		if (HeaderObject* const ho = pB ? pB->get_rHo() : nullptr)
+			others.push_back({ ho, (float)ho->get_X(), (float)ho->get_Y() });
+	const float maxD2 = distance > 0 ? (float)distance * (float)distance : -1.f;
+	return PickObjects(objectListA, [&](HeaderObject* ho) {
+		const float ax = (float)ho->get_X(), ay = (float)ho->get_Y();
+		for (const Seen& b : others)
+		{
+			if (b.ho == ho)
+				continue; // (the same instance, when both are the same object)
+			const float dx = b.x - ax, dy = b.y - ay;
+			if (maxD2 >= 0.f && dx * dx + dy * dy > maxD2)
+				continue;
+			if (sys.CanSee(ax, ay, b.x, b.y))
+				return true;
+		}
+		return false;
+	});
+#else
+	(void)objectListA; (void)objectListB; (void)distance;
+	return false;
+#endif
+	FP_CATCH("ObjectCanSeeObject", false)
+}
+
+// Picks the instances that are fleeing ("Make object flee from object") and not yet safe. Ones that have become safe
+// stop fleeing here.
+bool Extension::ObjectIsFleeing(int objectList)
+{
+	FlowLog::Mark(FlowLog::C_CondFleeing, objectList);
+	FP_TRY
+#ifdef _WIN32
+	return PickObjects(objectList, [&](HeaderObject* ho) {
+		return StillFleeing(ho->GetFixedValue(), (float)ho->get_X(), (float)ho->get_Y(), PathRadius(ho, sizePercent), nullptr);
+	});
+#else
+	(void)objectList;
+	return false;
+#endif
+	FP_CATCH("ObjectIsFleeing", false)
+}

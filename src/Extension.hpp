@@ -110,9 +110,15 @@ public:
 	// All instances of the object type that one instance (by Fixed value) belongs to, as destinations for the "nearest"
 	// expressions; collected once per frame and type. Null if the Fixed value is not an object.
 	const std::vector<FlowPath::Target>* InstancesOf(int fixedValue, int& groupId);
-	struct InstanceList { short oi; std::vector<FlowPath::Target> targets; };
+	const std::vector<FlowPath::Target>* InstancesOfList(short objectList); // the same, for an object parameter
+	struct InstanceList { int key; std::vector<FlowPath::Target> targets; }; // key: the type's oi, or 0x10000 + an object-list number
 	std::vector<InstanceList> instanceLists; // this frame's lists
 	std::uint64_t instanceListsTick = ~0ull;
+	// Objects told to flee ("Make object flee from object"): Fixed value -> what from, and how
+	struct FleeState { short threatList; float safeDistance; float stretch; };
+	std::unordered_map<int, FleeState> fleeing;
+	// Whether the object is still fleeing (it stops once safe, or when no threat is left), with the answer for it.
+	bool StillFleeing(int fixedValue, float x, float y, float radius, FlowPath::Sample* answer);
 	FlowPath::Sample AskNearest(int fixedA, int fixedAnyTarget, float& ax, float& ay, float& aRadius, int* currentDirection, int* nearestId);
 
 	// Actions
@@ -145,6 +151,8 @@ public:
 	void SetDestinationPrecision(int cells);
 	void SetMovingTargetUpdate(int frames);
 	void SetMaxChaseDistance(int pixels);
+	void MakeObjectsFlee(RunObject* obj, RunObject* threat, int safeDistance, float stretch);
+	void StopObjectsFleeing(RunObject* obj);
 
 	// Conditions
 	bool PositionIsObstacle(int x, int y);
@@ -156,6 +164,8 @@ public:
 	bool ObjectHasClearPath(int objectListA, int objectListB);
 	bool ObjectHasReached(int objectListA, int objectListB, int distance);
 	bool LineOfSightBetweenPositions(int x1, int y1, int x2, int y2);
+	bool ObjectCanSeeObject(int objectListA, int objectListB, int distance);
+	bool ObjectIsFleeing(int objectList);
 
 	// Expressions
 	float Direction(int fixedA, int fixedB, int directions);
@@ -179,6 +189,7 @@ public:
 	int NearestTarget(int fixedA, int fixedAnyTarget);
 	float FleeDirection(int fixedA, int fixedThreat, int safeDistance, float stretch, int directions);
 	float FleeDirectionAt(float x, float y, float threatX, float threatY, float radius, int safeDistance, float stretch, int directions);
+	float FleeingDirection(int fixedA, int directions);
 
 	// Runs every tick of Fusion's runtime, can be toggled off and back on
 	REFLAG Handle();
