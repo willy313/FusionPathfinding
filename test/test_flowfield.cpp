@@ -489,14 +489,14 @@ int main()
 		while (frames < 40 && !(last = big.Query(C(1), C(1), C(61), C(20), 0.f)).reachable) { big.Update(); ++frames; }
 		CHECK(last.reachable, "a field that had to wait is worked out in a later frame");
 
-		// The memory figure: a finished field keeps 16 bytes per cell (cost so far, length, direction), and the cell
-		// costs for its size class 4 more
+		// The memory figure: a finished field keeps 8 bytes per cell (cost so far, and length; directions are worked
+		// out from the cost when asked), and the cell costs for its size class 4 more
 		System one; one.ResizeMap(100, 100, 16.f, 0, 0);
 		CHECK(one.PathMemory() == 0 && one.fields.empty(), "nothing asked yet: no memory used, no paths remembered");
 		one.Query(C(1), C(1), C(90), C(90), 0.f);
 		const std::size_t cells = one.map.CellCount(), used = one.PathMemory();
 		printf("      one path on a 100 x 100 grid: %zu bytes (%.1f per cell)\n", used, (double)used / cells);
-		CHECK(one.fields.size() == 1 && used >= cells * 20 && used <= cells * 20 + 4096, "the memory figure is what one path and its cell costs really hold");
+		CHECK(one.fields.size() == 1 && used >= cells * 12 && used <= cells * 12 + 4096, "the memory figure is what one path and its cell costs really hold");
 
 		// A budget far too small for even one path: every question still gets its direction, the memory counts as
 		// full, and only what the current question needs is kept

@@ -41,7 +41,6 @@ namespace FlowPath
 		std::vector<float> dist;         // cost to the destination in cells (Inf = cannot get there)
 		std::vector<float> length;       // Single and Nearest: the real length of that way, in cells (not counting
 		                                 // what walls and terrain add to the cost). Empty for Flee
-		std::vector<Vec2> dir;           // unit direction per cell, towards the destination (screen space: +x right, +y down)
 		std::shared_ptr<const std::vector<float>> cost; // the cell costs it was built with (Inf = blocked for this size)
 		bool ready = false;              // a build has completed at least once
 		std::uint32_t builtMapVersion = 0;
@@ -97,7 +96,7 @@ namespace FlowPath
 		std::size_t OwnBytes() const
 		{
 			const auto v = [](const auto& vec) { return vec.capacity() * sizeof(vec[0]); };
-			return sizeof(Field) + v(dist) + v(length) + v(dir) + v(owner) + v(viaExtra) + v(seedIds) + v(seedStart)
+			return sizeof(Field) + v(dist) + v(length) + v(owner) + v(viaExtra) + v(seedIds) + v(seedStart)
 				+ v(seedFree) + v(appliedSeeds) + v(pendingSeeds) + v(pendingExtra) + v(extraCost) + v(final_) + v(work)
 				+ v(buildOwner) + v(buildIds) + v(buildStart) + v(buildFree) + v(buildVia) + v(extraCell) + v(buildLength)
 				+ queue.Bytes();
@@ -123,11 +122,58 @@ namespace FlowPath
 		std::size_t KeptBytesPerCell() const
 		{
 			const bool extra = extraDirty ? !pendingExtra.empty() : !extraCost.empty();
-			std::size_t b = 4 + 8;                                // cost to the destination, direction
+			std::size_t b = 4;                                    // cost to the destination (directions are worked out from it)
 			if (kind != FieldKind::Flee) b += 4;                  // length
 			if (kind == FieldKind::Nearest) b += 4;               // which destination
 			if (extra) b += 8;                                    // its own costs with the extras, and what it crosses
 			return b;
+		}
+
+		// The direction from cell (cx, cy) towards the destination: a unit vector (screen space: +x right, +y down), or
+		// (0, 0) where there is none (blocked, unreachable, or the destination itself). Worked out from the costs of the
+		// cell and its four neighbours each time it is asked for, rather than kept for every cell: that would take 8
+		// more bytes per cell, half of what a path holds. Only for a field that is ready.
+		Vec2 DirectionAt(const Map& m, int cx, int cy) const
+		{
+			const int W = m.width, H = m.height;
+			const float* const c = cost->data();
+			const float* const T = dist.data();
+			const int i = cy * W + cx;
+			const float d = T[i];
+			if (c[i] == Inf || d == Inf || d == 0.f) return Vec2{};
+			// neighbour values (usable = free for this mover and reachable)
+			float l = 0, r = 0, u = 0, dn = 0;
+			const bool hl = cx > 0 && c[i - 1] != Inf && T[i - 1] != Inf && ((l = T[i - 1]), true);
+			const bool hr = cx + 1 < W && c[i + 1] != Inf && T[i + 1] != Inf && ((r = T[i + 1]), true);
+			const bool hu = cy > 0 && c[i - W] != Inf && T[i - W] != Inf && ((u = T[i - W]), true);
+			const bool hd = cy + 1 < H && c[i + W] != Inf && T[i + W] != Inf && ((dn = T[i + W]), true);
+			// Smooth gradient (central differences where possible).
+			float gx = 0.f, gy = 0.f;
+			if (hl && hr) gx = (r - l) * 0.5f; else if (hr) gx = r - d; else if (hl) gx = d - l;
+			if (hu && hd) gy = (dn - u) * 0.5f; else if (hd) gy = dn - d; else if (hu) gy = d - u;
+			// Steepest descent: towards the lower neighbour on each axis. Where the path splits evenly around an
+			// obstacle (start, obstacle and destination on one line) the central differences cancel and leave no
+			// direction at all, so use this instead, with a fixed tie-break so the mover commits to one side.
+			float sx = 0.f, sy = 0.f;
+			{
+				const float dl = hl ? d - l : -Inf, drr = hr ? d - r : -Inf; // positive = that neighbour is lower
+				const float du = hu ? d - u : -Inf, dd = hd ? d - dn : -Inf;
+				if (drr > 0.f || dl > 0.f) sx = (drr >= dl) ? -drr : dl;  // the gradient points away from the lower side
+				if (dd > 0.f || du > 0.f) sy = (dd >= du) ? -dd : du;
+			}
+			const float cl = std::sqrt(gx * gx + gy * gy), sl = std::sqrt(sx * sx + sy * sy);
+			// The smooth direction must really lead downhill: the neighbour it points towards has to be lower.
+			// (On a ridge it can point back uphill, which would trap the mover between two cells.)
+			bool uphill = false;
+			if (cl > 1e-6f)
+			{
+				const float ddx = -gx, ddy = -gy;
+				if (std::fabs(ddx) > 0.25f * cl) uphill |= ddx > 0.f ? !(hr && r < d) : !(hl && l < d);
+				if (std::fabs(ddy) > 0.25f * cl) uphill |= ddy > 0.f ? !(hd && dn < d) : !(hu && u < d);
+			}
+			if (cl < 0.3f * sl || uphill) { gx = sx; gy = sy; }
+			const float len = std::sqrt(gx * gx + gy * gy);
+			return len > 1e-6f ? Vec2{ -gx / len, -gy / len } : Vec2{};
 		}
 
 		// Continues the build by up to maxCells cells (0 = to the end) and returns how many it settled. A build
@@ -208,7 +254,7 @@ namespace FlowPath
 					}
 				}
 			}
-			Finish(m);
+			Finish();
 			return settled;
 		}
 
@@ -359,7 +405,7 @@ namespace FlowPath
 			}
 		}
 
-		void Finish(const Map& m)
+		void Finish()
 		{
 			dist.swap(final_);
 			length.swap(buildLength);
@@ -377,56 +423,8 @@ namespace FlowPath
 			builtMapVersion = buildMapVersion;
 			ready = true;
 			++builds;
-			ComputeDirections(m);
 		}
 
-		void ComputeDirections(const Map& m)
-		{
-			const int W = m.width, H = m.height;
-			dir.assign(m.CellCount(), Vec2{});
-			const float* const c = cost->data();
-			const float* const T = dist.data();
-			for (int cy = 0; cy < H; ++cy)
-				for (int cx = 0; cx < W; ++cx)
-				{
-					const int i = cy * W + cx;
-					const float d = T[i];
-					if (c[i] == Inf || d == Inf || d == 0.f) continue;
-					// neighbour values (usable = free for this mover and reachable)
-					float l = 0, r = 0, u = 0, dn = 0;
-					const bool hl = cx > 0 && c[i - 1] != Inf && T[i - 1] != Inf && ((l = T[i - 1]), true);
-					const bool hr = cx + 1 < W && c[i + 1] != Inf && T[i + 1] != Inf && ((r = T[i + 1]), true);
-					const bool hu = cy > 0 && c[i - W] != Inf && T[i - W] != Inf && ((u = T[i - W]), true);
-					const bool hd = cy + 1 < H && c[i + W] != Inf && T[i + W] != Inf && ((dn = T[i + W]), true);
-					// Smooth gradient (central differences where possible).
-					float gx = 0.f, gy = 0.f;
-					if (hl && hr) gx = (r - l) * 0.5f; else if (hr) gx = r - d; else if (hl) gx = d - l;
-					if (hu && hd) gy = (dn - u) * 0.5f; else if (hd) gy = dn - d; else if (hu) gy = d - u;
-					// Steepest descent: towards the lower neighbour on each axis. Where the path splits evenly around an
-					// obstacle (start, obstacle and destination on one line) the central differences cancel and leave no
-					// direction at all, so use this instead, with a fixed tie-break so the mover commits to one side.
-					float sx = 0.f, sy = 0.f;
-					{
-						const float dl = hl ? d - l : -Inf, drr = hr ? d - r : -Inf; // positive = that neighbour is lower
-						const float du = hu ? d - u : -Inf, dd = hd ? d - dn : -Inf;
-						if (drr > 0.f || dl > 0.f) sx = (drr >= dl) ? -drr : dl;  // the gradient points away from the lower side
-						if (dd > 0.f || du > 0.f) sy = (dd >= du) ? -dd : du;
-					}
-					const float cl = std::sqrt(gx * gx + gy * gy), sl = std::sqrt(sx * sx + sy * sy);
-					// The smooth direction must really lead downhill: the neighbour it points towards has to be lower.
-					// (On a ridge it can point back uphill, which would trap the mover between two cells.)
-					bool uphill = false;
-					if (cl > 1e-6f)
-					{
-						const float ddx = -gx, ddy = -gy;
-						if (std::fabs(ddx) > 0.25f * cl) uphill |= ddx > 0.f ? !(hr && r < d) : !(hl && l < d);
-						if (std::fabs(ddy) > 0.25f * cl) uphill |= ddy > 0.f ? !(hd && dn < d) : !(hu && u < d);
-					}
-					if (cl < 0.3f * sl || uphill) { gx = sx; gy = sy; }
-					const float len = std::sqrt(gx * gx + gy * gy);
-					if (len > 1e-6f) dir[i] = { -gx / len, -gy / len };
-				}
-		}
 	};
 
 	// The answer to "which way from here, and how far?".
@@ -519,7 +517,8 @@ namespace FlowPath
 				if (!f.Usable(idx)) continue;
 				const float w = (i ? tfx : 1.f - tfx) * (j ? tfy : 1.f - tfy);
 				if (w <= 0.f) continue;
-				vx += f.dir[idx].x * w; vy += f.dir[idx].y * w;
+				const Vec2 dv = f.DirectionAt(m, cx, cy);
+				vx += dv.x * w; vy += dv.y * w;
 				dsum += (byCost || f.length.empty() ? f.dist[idx] : f.length[idx]) * w;
 				wsum += w;
 			}

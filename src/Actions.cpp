@@ -37,12 +37,12 @@ void Extension::NewMap(int width, int height, int cellSize, int originX, int ori
 		FlowLog::Warn("CellSizeRaised", "%s: a map of %d x %d cells of %d px is too big; the cell size is raised to %d px (%d x %d cells), "
 			"so it still covers the same area. CellSize() gives the size used", action, width, height, cellSize,
 			(int)sys.map.cellSize, sys.map.width, sys.map.height);
-	// Each remembered path holds 16 bytes per cell, and they all share 64 MB: say so when only a few fit, as paths are
-	// then dropped and worked out again more often
-	const double pathMB = (double)sys.map.CellCount() * 16.0 / (1024.0 * 1024.0);
+	// Each remembered path holds 8 bytes per cell, and the cell costs for its object size 4 more; they all share 64 MB:
+	// say so when only a few fit, as paths are then dropped and worked out again more often
+	const double pathMB = (double)sys.map.CellCount() * 12.0 / (1024.0 * 1024.0);
 	const double fit = (double)sys.memoryBudget / (1024.0 * 1024.0) / pathMB;
 	if (fit < 8.0)
-		FlowLog::Warn("MapMemory", "%s: the map has %d x %d cells, so each remembered path takes %.1f MB and only about %.0f fit in the "
+		FlowLog::Warn("MapMemory", "%s: the map has %d x %d cells, so each remembered path takes about %.1f MB and only about %.0f fit in the "
 			"pathfinder's %.0f MB. With more destinations than that, paths are worked out again more often. Bigger cells use far "
 			"less: twice the cell size is a quarter of the memory", action, sys.map.width, sys.map.height, pathMB, fit,
 			(double)sys.memoryBudget / (1024.0 * 1024.0));

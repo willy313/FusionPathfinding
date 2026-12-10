@@ -74,8 +74,9 @@ namespace FlowPath
 	public:
 		// Size limits: each side at most MaxSide cells, at most MaxCells cells in all. A map that would be bigger gets
 		// bigger cells instead (see Resize), so it still covers the whole area. MaxCells keeps the memory in bounds: one
-		// path holds 16 to 20 bytes per cell, about twice that while it is worked out again, and a fleeing object
-		// needs two at once, so at this size a few paths still fit in the pathfinder's 64 MB (System::memoryBudget).
+		// path holds 8 to 12 bytes per cell and its cell costs 4, a calculation about 20 more while it runs, and a
+		// fleeing object needs two paths at once, so at this size a few paths still fit in the pathfinder's 64 MB
+		// (System::memoryBudget).
 		static constexpr int MaxSide = 65535;
 		static constexpr long long MaxCells = 1LL << 20; // 1024 x 1024 cells
 		static constexpr float MaxOrigin = 1.0e6f; // how far the map's corner may be from the frame's (pixels)
