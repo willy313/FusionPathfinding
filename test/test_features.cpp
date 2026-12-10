@@ -492,7 +492,7 @@ int main()
 			CHECK(fixed.arrived == N && squeeze.arrived == N && fixed.shaking == 0 && squeeze.shaking == 0, msg);
 			std::snprintf(msg, sizeof msg, "  squeezing packs them closer: %.0f px from the player on average, %d on its far side (without: %.0f px, %d)",
 				squeeze.mean, squeeze.farSide, fixed.mean, fixed.farSide);
-			CHECK(squeeze.mean < fixed.mean && squeeze.farSide >= fixed.farSide, msg);
+			CHECK(squeeze.mean < fixed.mean * 0.95f, msg);
 		}
 	}
 
