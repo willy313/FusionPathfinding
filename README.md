@@ -83,8 +83,8 @@ Shows how the extension sees your scene, **drawn over the game while it runs**. 
 
 | Action | Shows |
 |---|---|
-| Show map on screen (also the property "Debug: show the map on screen") | Obstacles in red, slow terrain in blue, fast terrain in green (darker = further from normal), and the cell lines |
-| Show object outline on screen (object, 1/0) | What objects of that size see: **orange** = cells their hotspot cannot enter, **yellow** = the zone where paths cost extra near walls. For each instance: a **cyan circle** for its pathfinding size, a **green circle** for its personal space (if it has one), its bounding box in dark red and its hotspot as a magenta cross. Several object types can be shown at once |
+| Show map on screen (also the property "Debug: show the map on screen") | Obstacles in solid red; slow terrain from yellow (a little slow) to red-orange (10 times as slow or more); fast terrain in green (stronger = faster); and the cell lines |
+| Show object outline on screen (object, 1/0) | What objects of that size see: **blue** = cells their hotspot cannot enter, **light blue** = the zone where paths cost extra near walls. For each instance: a **cyan circle** for its pathfinding size, a **green circle** for its personal space (if it has one), its bounding box in dark red and its hotspot as a magenta cross. Several object types can be shown at once |
 | Show all object outlines on screen (1/0) (also the property "Debug: show all object outlines on screen") | The same for every object type the pathfinder works with: objects that ask for a path, their targets, and objects with personal space. A type appears once the extension has worked with it |
 
 The drawing is made when Fusion draws the extension object, so objects drawn in front of it (a higher layer, or in front on the same layer) can cover it. If that happens, put the extension object on the top layer or bring it to the front.
@@ -128,8 +128,6 @@ The older "At least one of ... has a clear path / has reached" conditions are no
 | `DistanceToNearest(fixedA, fixedAny)` | Path length to that nearest instance; -1 if none can be reached |
 | `NearestTarget(fixedA, fixedAny)` | The Fixed value of that nearest instance (-1 if none), so you can pick it, e.g. to destroy a health pack when it is collected |
 | `FleeingDirection(fixedA, directions)` | Direction for an object that was told to flee (see Fleeing); its own direction once it is safe |
-| `FleeDirection(fixedA, fixedThreat, safeDistance, stretch, directions)` | Direction for object A to run from the threat along real paths, avoiding dead ends (see Fleeing) |
-| `FleeDirectionAt(x, y, threatX, threatY, radius, safeDistance, stretch, directions)` | The same with positions, e.g. to run from an explosion; -1 once safe |
 | `MapWidth`, `MapHeight` (in cells), `CellSize` (pixels), `ObstacleCells`, `RememberedDestinations` | Information for checking your setup |
 
 `Fixed("Enemy")` is Fusion's expression for an object's unique id, found under the Enemy object's expressions.
@@ -183,7 +181,7 @@ To make them wait where they fled to for a while instead of coming straight back
 - Personal space applies to fleeing objects too.
 - Cost: about one and a half to three normal paths, shared by every object of the same size fleeing from the same threat with the same settings. The fleeing state is forgotten when the object is destroyed or the frame ends.
 
-**Without the action:** `FleeDirection(Fixed("Civilian"), Fixed("Monster"), 300, 1.2, 32)` gives the same direction straight away, from one object, and `FleeDirectionAt(...)` from a position such as an explosion. Once safe, or at the best spot it can get to, `FleeDirection` gives the object's own direction and `FleeDirectionAt` gives -1 (stop the object then, or it keeps going that way). Your own events then decide when to flee; use a safe distance larger than the distance that starts the fleeing, so objects don't switch back and forth at the edge.
+**Fleeing from a position** (an explosion, a noise): create an invisible object there and make the enemies flee from it. The older `FleeDirection` and `FleeDirectionAt` expressions are no longer in the menus (the action does the same, and ends fleeing by itself); events that use them keep working.
 
 ## Performance (menu: Performance, or the properties)
 The expensive moment is when a target moves into another cell, because the path to it has to be worked out again. These settings make that happen less often or cost less. Apart from Crowd spreading, the defaults change nothing.

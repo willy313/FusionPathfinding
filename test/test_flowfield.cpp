@@ -574,9 +574,9 @@ int main()
 		CHECK(red == 0, "cells outside the view are not drawn");
 		fills.clear();
 		CollectDebugCells(s.map, false, 20.f, 0.f, 0.f, 319.f, 159.f, fills);
-		int orange = 0, redInSize = 0;
-		for (const DebugFill& f : fills) { if (f.color.r == 255 && f.color.g == 140) ++orange; if (f.color.r == 220 && f.color.g == 40) ++redInSize; }
-		CHECK(orange > 0 && redInSize == 0, "the size layer shows where a big object cannot go, without repeating the obstacles");
+		int blue = 0, redInSize = 0;
+		for (const DebugFill& f : fills) { if (f.color.r == 40 && f.color.g == 90 && f.color.b == 255) ++blue; if (f.color.r == 220 && f.color.g == 40) ++redInSize; }
+		CHECK(blue > 0 && redInSize == 0, "the size layer shows where a big object cannot go, without repeating the obstacles");
 		fills.clear();
 		CollectDebugCircle(50.f, 50.f, 10.f, Rgba{ 0, 200, 255, 255 }, fills);
 		CHECK(fills.size() >= 16, "a circle is drawn as small squares");

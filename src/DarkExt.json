@@ -307,14 +307,6 @@
 					21,
 					"Direction of a fleeing object"
 				],
-				[
-					19,
-					"Direction away from object (flee)"
-				],
-				[
-					20,
-					"Direction away from position (flee)"
-				],
 				"Separator",
 				[
 					2,
@@ -1461,7 +1453,7 @@
 			},
 			{
 				"Title": "Debug: show the map on screen",
-				"Info": "Tick to draw the map over the game while it runs: obstacles in red, slow terrain in blue, fast terrain in green, and the cell lines. The Show map on screen action turns it on and off at any time. Objects in front of this object can cover the drawing.",
+				"Info": "Tick to draw the map over the game while it runs: obstacles in red, slow terrain in yellow to red-orange, fast terrain in green, and the cell lines. The Show map on screen action turns it on and off at any time. Objects in front of this object can cover the drawing.",
 				"Type": "Checkbox",
 				"DefaultState": false
 			},

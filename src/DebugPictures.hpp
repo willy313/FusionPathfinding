@@ -17,8 +17,8 @@ namespace FlowPath
 
 	// The part of the map in view. Neighbouring cells of the same colour in a row become one rectangle, so a screen
 	// takes a few hundred.
-	// map: obstacles (red), slow terrain (blue), fast terrain (green) and cell lines. radius > 0: what objects of that size see on top of
-	// the map: cells they cannot enter (orange) and the zone near walls that costs extra (yellow).
+	// map: obstacles (red), slow terrain (yellow to red-orange), fast terrain (green) and cell lines. radius > 0: what objects of that size see on top of
+	// the map: cells they cannot enter (blue) and the zone near walls that costs extra (light blue).
 	inline void CollectDebugCells(const Map& m, bool map, float radius,
 		float viewX0, float viewY0, float viewX1, float viewY1, std::vector<DebugFill>& out)
 	{
@@ -42,19 +42,25 @@ namespace FlowPath
 					if (m.obstacle[idx]) c = Rgba{ 220, 40, 40, 160 };                                      // obstacle
 					else if (m.TerrainTypeFor(idx))
 					{
-						// darker the further from normal: full strength at 10 times as slow (or as fast)
+						// Slow terrain from yellow (a little slow) to red-orange (10 times as slow or more), lighter than the
+						// solid red of obstacles; fast terrain green, stronger the faster (full at 10 times as fast)
 						const float t = m.TerrainCostFor(idx), strength = (std::min)(1.f, std::fabs(std::log(t)) / std::log(10.f));
-						const std::uint8_t a = DebugAlpha(48.f + 112.f * strength);
-						c = t > 1.f ? Rgba{ 40, 90, 255, a } : Rgba{ 30, 190, 80, a };                     // slow / fast (or normal) terrain
+						if (t > 1.f)
+						{
+							const float k = strength; // 2x: yellow-orange, 3x: orange, 10x: red-orange
+							c = Rgba{ 255, (std::uint8_t)(230.f - 150.f * k), (std::uint8_t)(20.f + 10.f * k), DebugAlpha(112.f + 16.f * k) };
+						}
+						else
+							c = Rgba{ 30, 190, 80, DebugAlpha(64.f + 96.f * strength) };
 					}
 				}
 				else if (radius > 0.f && !m.obstacle[idx])
 				{
-					if (m.BlockedFor(idx, radius)) c = Rgba{ 255, 140, 0, 128 };                        // too close to a wall for this size
+					if (m.BlockedFor(idx, radius)) c = Rgba{ 40, 90, 255, 128 };                        // too close to a wall for this size
 					else
 					{
 						const float wall = m.WallExtraFor(idx, radius);
-						if (wall > 0.01f) c = Rgba{ 255, 215, 0, DebugAlpha(128.f * (std::min)(1.f, wall / Map::WallCost)) }; // costs extra near walls
+						if (wall > 0.01f) c = Rgba{ 90, 190, 255, DebugAlpha(128.f * (std::min)(1.f, wall / Map::WallCost)) }; // costs extra near walls
 					}
 				}
 				if (runStart >= 0 && SameRgba(c, run)) continue;
