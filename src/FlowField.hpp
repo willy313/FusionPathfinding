@@ -140,10 +140,12 @@ namespace FlowPath
 		// Which objects of the crowd have reached the destination (bx, by): the ones within `distance` pixels of it
 		// by path, and the ones packed in around them (see Crowd::ReachedByPackedClump). One entry per crowd object,
 		// in the order of crowd.agents. Call after crowd.Rebuild().
+		// Frames without getting closer after which an object touching the clump stops pushing and counts as arrived
+		int settleTicks = 60;
 		std::vector<char> CrowdReached(float bx, float by, int targetId, float distance)
 		{
 			const std::size_t n = crowd.agents.size();
-			std::vector<char> core(n, 0);
+			std::vector<char> core(n, 0), settled(n, 0);
 			std::vector<float> dist(n, Inf);
 			float smallest = Inf, farthest = 0.f;
 			for (std::size_t i = 0; i < n; ++i)
@@ -152,12 +154,19 @@ namespace FlowPath
 				const Sample s = Query(a.x, a.y, bx, by, a.pathR, targetId);
 				if (!s.reachable) continue;
 				dist[i] = s.distance;
+				// Whether it still gets closer: at least half a cell in the last settleTicks frames
+				CrowdWait& w = crowdWait[((std::uint64_t)(std::uint32_t)targetId << 32) | (std::uint32_t)a.id];
+				if (w.seen + 1 < tick || s.distance < w.best - 0.5f * map.cellSize || s.distance > w.best + 2.f * map.cellSize)
+				{
+					w.best = s.distance; w.since = tick;
+				}
+				w.seen = tick;
+				settled[i] = tick - w.since >= settleTicks ? 1 : 0;
 				core[i] = s.distance <= distance ? 1 : 0;
 				smallest = (std::min)(smallest, a.pathR);
 				farthest = (std::max)(farthest, s.distance);
 			}
-			if (smallest == Inf) return core;
-			if (farthest <= distance) return core; // everybody is there already
+			if (smallest == Inf || farthest <= distance) return core; // (nobody can get there, or everybody is)
 			// The room within a path distance: how many cells the smallest of them can stand in, per half cell of
 			// distance (added up, so cells[b] counts the cells up to b half cells away)
 			const float bin = map.cellSize * 0.5f;
@@ -181,7 +190,7 @@ namespace FlowPath
 			return crowd.ReachedByPackedClump(core, dist, [&](float d) {
 				const float b = d / bin;
 				return b >= 0.f ? (float)cells[(std::size_t)(std::min)(b, (float)(cells.size() - 1))] * cellArea : 0.f;
-			});
+			}, &settled);
 		}
 
 		// Which way from A to the nearest of several destinations (by path) for an object of the given radius.
@@ -285,6 +294,8 @@ namespace FlowPath
 		void Update()
 		{
 			++tick;
+			for (auto it = crowdWait.begin(); it != crowdWait.end();)
+				it = (it->second.seen + 2 < tick) ? crowdWait.erase(it) : std::next(it);
 			map.Refresh();
 			for (auto it = fields.begin(); it != fields.end();)
 				it = (tick - it->second.lastUsed > idleTicks) ? fields.erase(it) : std::next(it);
@@ -321,6 +332,9 @@ namespace FlowPath
 		// The field key with x and y left out, so the previous field of the same kind can stand in while a new one
 		// is calculated over several frames
 		std::unordered_map<FieldKey, FieldKey, FieldKeyHash> lastReady;
+		// Per (destination, crowd object): its best path distance lately (see CrowdReached)
+		struct CrowdWait { float best = Inf; std::uint64_t since = 0, seen = 0; };
+		std::unordered_map<std::uint64_t, CrowdWait> crowdWait;
 		FieldKey lastRecorded;
 		Field* lastField = nullptr;            // the field Get() returned last (forgotten whenever a field is)
 		FieldKey lastFieldKey;

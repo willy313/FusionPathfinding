@@ -133,37 +133,58 @@ namespace FlowPath
 		// room an object can stand in within that path distance of the destination (areaWithin(d), in square
 		// pixels). In the open, objects queueing behind the clump keep coming and gather round the destination; in a
 		// corridor or a dead end, where there is little room, the queue counts as arrived.
-		template<class Area> std::vector<char> ReachedByPackedClump(const std::vector<char>& core, const std::vector<float>& dist, Area areaWithin, float slack = 1.15f) const
+		// `settled` (optional, one per object): objects that have stopped getting closer; touching the clump, they
+		// join it whether it is packed or not, so an object that cannot get past the others stops instead of pushing.
+		template<class Area> std::vector<char> ReachedByPackedClump(const std::vector<char>& core, const std::vector<float>& dist, Area areaWithin,
+			const std::vector<char>* settled = nullptr, float slack = 1.15f) const
 		{
 			std::vector<char> reached(core);
 			reached.resize(agents.size(), 0);
 			const auto footprint = [](const Agent& a) { const float r = a.r > 0.f ? a.r : a.pathR; return 4.f * r * r; };
+			const auto isSettled = [&](std::size_t i) { return settled && i < settled->size() && (*settled)[i]; };
+			std::vector<char> queued(agents.size(), 0);
 			float packed = 0.f;
+			for (std::size_t i = 0; i < reached.size(); ++i)
+				if (reached[i]) packed += footprint(agents[i]);
 			using Item = std::pair<float, std::size_t>; // (path distance, object)
+			std::vector<Item> waiting; // touching, but not (yet) let in
 			std::priority_queue<Item, std::vector<Item>, std::greater<Item>> next;
 			const auto touch = [&](std::size_t i) {
 				const Agent& a = agents[i];
 				ForEachNear(a.x, a.y, (a.r + maxRadius) * slack, [&](const Agent& o) {
 					const std::size_t k = (std::size_t)(&o - agents.data());
-					if (reached[k] || k >= dist.size() || !(dist[k] < Inf)) return;
+					if (reached[k] || queued[k] || k >= dist.size() || !(dist[k] < Inf)) return;
 					const float dx = a.x - o.x, dy = a.y - o.y;
-					if (std::sqrt(dx * dx + dy * dy) <= (a.r + o.r) * slack) next.push({ dist[k], k });
+					if (std::sqrt(dx * dx + dy * dy) <= (a.r + o.r) * slack) { queued[k] = 1; next.push({ dist[k], k }); }
 				});
 			};
 			for (std::size_t i = 0; i < reached.size(); ++i)
-				if (reached[i]) packed += footprint(agents[i]);
-			for (std::size_t i = 0; i < reached.size(); ++i)
 				if (reached[i]) touch(i);
-			while (!next.empty())
+			for (bool grew = true; grew;)
 			{
-				const Item it = next.top(); next.pop();
-				if (reached[it.second]) continue;
-				const float add = footprint(agents[it.second]);
-				// (the nearest waiting object is the easiest to accept: if it is not packed, no farther one is)
-				if (packed + add < 0.35f * areaWithin(it.first)) break;
-				reached[it.second] = 1;
-				packed += add;
-				touch(it.second);
+				grew = false;
+				while (!next.empty())
+				{
+					const Item it = next.top(); next.pop();
+					const bool stopped = isSettled(it.second);
+					if (!stopped && packed + footprint(agents[it.second]) < 0.35f * areaWithin(it.first))
+					{
+						waiting.push_back(it);
+						continue;
+					}
+					reached[it.second] = 1;
+					packed += footprint(agents[it.second]);
+					grew = true;
+					touch(it.second);
+				}
+				// The clump grew: the ones turned away may fit now
+				if (grew && !waiting.empty())
+				{
+					for (const Item& w : waiting) next.push(w);
+					waiting.clear();
+				}
+				else
+					grew = false;
 			}
 			return reached;
 		}

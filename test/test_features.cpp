@@ -393,6 +393,79 @@ int main()
 		}
 	}
 
+	// A crowd arriving at the player in the open on a user's level (40 x 23 cells of 32 px): the ones at the back
+	// that cannot get any closer past the others must settle (count as arrived and stop), not push and turn back
+	// and forth for ever.
+	{
+		static const char* const level[] = {
+			"........#####....#........##.......##...",
+			"........####.....#........#.........##..",
+			".................#.......##..........###",
+			".................#.......#..............",
+			"................##......................",
+			".......#.......##.......................",
+			".......###..####........................",
+			".........####................######.....",
+			"..........................####....###...",
+			".........................##.........##..",
+			"........................##...........##.",
+			".......................##.............##",
+			"......................##...............#",
+			".....................##.................",
+			".....................#..................",
+			"....................##..................",
+			"....................#...................",
+			"....................##..................",
+			".....................##................#",
+			"......................###....#........##",
+			"........................#######......##.",
+			"..............................##...###..",
+			"........................................",
+		};
+		for (int N : { 30, 60, 100 })
+		{
+			System s; s.ResizeMap(40, 23, 32.f, 0.f, 0.f);
+			for (int y = 0; y < 23; ++y) for (int x = 0; x < 40; ++x) if (level[y][x] == '#') Wall(s.map, x, y, x, y);
+			const float tx = 432.f, ty = 368.f, pr = 10.f, rad = 11.f;
+			std::vector<Vec2> u, prev((std::size_t)N);
+			std::vector<int> flips((std::size_t)N, 0);
+			for (int i = 0; i < N; ++i) u.push_back({ 960.f + (float)(i % 13) * 22.f, 100.f + (float)(i / 13) * 14.f });
+			std::vector<char> reached;
+			for (int step = 0; step < 3000; ++step)
+			{
+				s.Update();
+				s.crowd.Clear();
+				for (int i = 0; i < N; ++i) { Agent a; a.id = i + 1; a.x = u[i].x; a.y = u[i].y; a.r = pr; a.pathR = rad; s.crowd.Add(a); }
+				s.crowd.Rebuild();
+				reached = s.CrowdReached(tx, ty, 99, 64.f);
+				for (int i = 0; i < N; ++i)
+				{
+					const Agent* self = s.crowd.Find(i + 1);
+					if (reached[(std::size_t)(self - s.crowd.agents.data())]) continue; // Stop
+					Sample m = s.Query(u[i].x, u[i].y, tx, ty, rad, 99);
+					if (!m.reachable) continue;
+					ApplyCrowd(s.map, rad, u[i].x, u[i].y, m, s.crowd.Separation(*self));
+					const float a = std::round(VecToFusionAngle(m.vec) / 11.25f) * 11.25f * 3.14159265f / 180.f; // 32 directions
+					const Vec2 v = { std::cos(a), -std::sin(a) };
+					if (step > 2000 && v.x * prev[(std::size_t)i].x + v.y * prev[(std::size_t)i].y < -0.5f) ++flips[(std::size_t)i];
+					prev[(std::size_t)i] = v;
+					const float nx = u[i].x + v.x * 2.f, ny = u[i].y + v.y * 2.f;
+					if (!s.map.InBounds(s.map.CellX(nx), s.map.CellY(ny)) || s.map.obstacle[s.map.Index(s.map.CellX(nx), s.map.CellY(ny))]) continue;
+					u[i] = { nx, ny };
+				}
+			}
+			int arrived = 0, shaking = 0;
+			for (int i = 0; i < N; ++i)
+			{
+				arrived += reached[(std::size_t)(s.crowd.Find(i + 1) - s.crowd.agents.data())];
+				shaking += flips[(std::size_t)i] > 20;
+			}
+			char msg[160];
+			std::snprintf(msg, sizeof msg, "%d enemies arriving at the player: all settle (%d arrived, %d still turning back and forth)", N, arrived, shaking);
+			CHECK(arrived == N && shaking == 0, msg);
+		}
+	}
+
 	printf(fails ? "\n%d FAILED\n" : "\nALL FEATURE TESTS PASSED\n", fails);
 	return fails ? 1 : 0;
 }
