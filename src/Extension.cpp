@@ -56,6 +56,7 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 	LinkAction(29, MakeObjectsFlee);
 	LinkAction(30, StopObjectsFleeing);
 	LinkAction(31, SetCrowdSpreading);
+	LinkAction(32, DebugShowAllObjects);
 
 	LinkCondition(0, PositionIsObstacle);
 	LinkCondition(1, PathBetweenObjectsIsClear);
@@ -104,6 +105,7 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 	sys.crowdCost = (std::min)((std::max)(edPtr->Props.GetPropertyNum("Crowd spreading (0 = off, 1 to 10)"sv), 0.f), 10.f);
 	readBackdropsOnStart = edPtr->Props.IsPropChecked("Add backdrops as obstacles on start"sv);
 	debugShowMap = edPtr->Props.IsPropChecked("Debug: show the map on screen"sv);
+	debugShowAll = edPtr->Props.IsPropChecked("Debug: show all object outlines on screen"sv);
 
 	int frameWidth, frameHeight;
 	FrameSizeInCells(cell, frameWidth, frameHeight);
@@ -455,7 +457,15 @@ void Extension::DebugDraw()
 
 	// Each shown object type: cells too close to walls for its size, then per instance its pathfinding size (cyan),
 	// personal space (green), rectangle (dark red) and hotspot (magenta cross).
-	for (const short oil : debugObjects)
+	// The chosen object types, and with "all object outlines" every type the pathfinder works with
+	std::vector<short> shown(debugObjects);
+	if (debugShowAll)
+	{
+		const auto add = [&](short oil) { if (oil >= 0 && std::find(shown.begin(), shown.end(), oil) == shown.end()) shown.push_back(oil); };
+		for (const short oil : debugSeenTypes) add(oil);
+		for (const AvoidGroup& g : avoidGroups) add(g.oil);
+	}
+	for (const short oil : shown)
 	{
 		std::vector<HeaderObject*> objects;
 		float radius = 0.f;

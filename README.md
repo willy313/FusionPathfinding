@@ -72,12 +72,13 @@ Crowded corridors can still jam: avoidance nudges units apart, it does not plan 
 `Set size of all pathfinder objects` (menu: Pathfinders) scales the size every object is given, in percent of its own size (100 = own size). Lower it if objects should fit through narrower gaps, raise it to keep them further from walls.
 
 ## Debug drawing (menu: Debug)
-Shows how the extension sees your scene, **drawn over the game while it runs**. There are two parts, which can be shown on their own or together:
+Shows how the extension sees your scene, **drawn over the game while it runs**. The parts below can be shown on their own or together:
 
 | Action | Shows |
 |---|---|
 | Show map on screen (also the property "Debug: show the map on screen") | Obstacles in red, areas to avoid in blue (darker = stronger), and the cell lines |
 | Show object outline on screen (object, 1/0) | What objects of that size see: **orange** = cells their hotspot cannot enter, **yellow** = the zone where paths cost extra near walls. For each instance: a **cyan circle** for its pathfinding size, a **green circle** for its personal space (if it has one), its bounding box in dark red and its hotspot as a magenta cross. Several object types can be shown at once |
+| Show all object outlines on screen (1/0) (also the property "Debug: show all object outlines on screen") | The same for every object type the pathfinder works with: objects that ask for a path, their targets, and objects with personal space. A type appears once the extension has worked with it |
 
 The drawing is made when Fusion draws the extension object, so objects drawn in front of it (a higher layer, or in front on the same layer) can cover it. If that happens, put the extension object on the top layer or bring it to the front.
 
@@ -204,6 +205,6 @@ Show these in a String or Counter object for the object you are testing:
 - The core is plain C++ without Fusion: `src/PathMap.hpp` (the map), `src/PathField.hpp` (a path field: to one destination, to the nearest of several, or away from a threat), `src/Crowd.hpp` (personal space), `src/DebugPictures.hpp` (on-screen drawing data) and `src/FlowField.hpp` (ties them together). The Fusion side is `Extension.cpp` (set-up, per-frame update, on-screen drawing), `Actions.cpp`, `Conditions.cpp` and `Expressions.cpp`; `Logger.hpp` keeps the log.
 - Tests (run in the "core-tests" CI job, or locally with `g++ -std=c++17 test/<name>.cpp`): `test_flowfield.cpp` (behaviour), `test_body.cpp` (a round-bodied unit that stops when it touches a wall, like a Fusion sprite, must always reach its target), `test_stress.cpp` (odd input: numbers that are not numbers, huge or blocked maps, maps that change every frame, crowds on one spot), `test_features.cpp` (line of sight, the performance settings, nearest and fleeing), `test_flee.cpp` (a group of enemies with personal space fleeing from a mine on a real level: nobody may get stuck on a wall, stop in a pocket, or keep fleeing for ever) and `test_logger.cpp`.
 - `python test/check_signatures.py` compares `DarkExt.json` with the C++ declarations; it runs first in the build.
-- Renaming an editor property keeps its saved value only if the old name is given as `OldTitle` in `DarkExt.json`.
+- Renaming an editor property keeps its saved value only if the old name is given as `OldTitle` in `DarkExt.json`. Properties are grouped under headings (`Folder` ... `FolderEnd` in the JSON); saved values are found by title, so moving a property into another heading keeps its value.
 - `tools/MenuEditor.html` is an editor for the menus and texts; `python tools/update_menu_editor.py` refreshes it from `DarkExt.json`.
 - Keep the identifier (`FLWF`) stable, and append new actions, conditions and expressions at the end so existing projects keep working.

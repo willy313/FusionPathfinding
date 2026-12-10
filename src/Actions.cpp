@@ -616,6 +616,16 @@ void Extension::DebugShowMap(int on)
 	FP_CATCH_VOID("DebugShowMap")
 }
 
+void Extension::DebugShowAllObjects(int on)
+{
+	FlowLog::Mark(FlowLog::C_DebugShowAll, on);
+	FP_TRY
+	debugShowAll = on != 0;
+	if (!debugShowAll)
+		debugSeenTypes.clear();
+	FP_CATCH_VOID("DebugShowAllObjects")
+}
+
 // Shows or hides the outline of an object type: records the type only, so repeats per instance are harmless.
 void Extension::DebugShowObject(RunObject*, int on)
 {

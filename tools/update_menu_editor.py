@@ -47,7 +47,7 @@ def build(kind, key, menu_key):
     return items, spec
 
 
-KINDS = {"Editbox Number": "spin", "Checkbox": "checkbox", "Text": "heading", "Editbox String": "edit",
+KINDS = {"Editbox Number": "spin", "Checkbox": "checkbox", "Text": "heading", "Folder": "heading", "Editbox String": "edit",
          "Combo Box": "combo", "Color": "color"}
 data = {"menus": {}, "hidden": {}}
 for kind, key, menu_key, out in [("Action", "Actions", "ActionMenu", "actions"),
@@ -57,7 +57,7 @@ for kind, key, menu_key, out in [("Action", "Actions", "ActionMenu", "actions"),
     # entries kept for old events but left out of the menu: the editor leaves them out altogether
     data["hidden"][out] = [x["fn"] for x in data[out] if x["group"] == "(not in menu)"]
 data["props"] = [{"kind": KINDS.get(p["Type"], p["Type"].lower()), "title": p["Title"], "info": p.get("Info", "")}
-                 for p in LANG["Properties"]]
+                 for p in LANG["Properties"] if p["Type"] != "FolderEnd"]
 
 html = HTML.read_text(encoding="utf-8")
 html, n = re.subn(r"^const DATA = .*;$", lambda m: "const DATA = " + json.dumps(data, ensure_ascii=False) + ";",

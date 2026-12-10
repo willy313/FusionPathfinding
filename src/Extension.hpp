@@ -100,6 +100,9 @@ public:
 	// ======================================
 	bool debugShowMap = false;
 	std::vector<short> debugObjects;    // object types whose outline is shown
+	bool debugShowAll = false;          // show the outline of every object type the pathfinder works with
+	std::vector<short> debugSeenTypes;  //   those seen so far (asked for a path, or a target), while debugShowAll is on
+	void DebugNoteType(HeaderObject* ho);
 	bool debugWasShown = false;         // so turning it off triggers one last redraw that clears the screen
 	int debugFramesWithoutDisplay = 0;  // frames the drawing was on without Fusion asking the object to draw
 	std::vector<FlowPath::DebugFill> debugFills; // this frame's rectangles (kept, so the memory is reused)
@@ -107,7 +110,7 @@ public:
 	std::unordered_map<std::uint32_t, std::pair<void*, void*>> debugBrushes;
 	int debugMethod = 0;                // how rectangles are drawn: 0 = not chosen yet, else one of DebugMethod in Extension.cpp
 	const char* debugMethodName = "not chosen yet"; // shown by Diagnostics$
-	bool DebugDrawingOn() const { return debugShowMap || !debugObjects.empty(); }
+	bool DebugDrawingOn() const { return debugShowMap || debugShowAll || !debugObjects.empty(); }
 	void DebugCoverWindow();
 	void DebugDraw();
 	void DebugFreeBrushes();
@@ -188,6 +191,7 @@ public:
 	void RemovePersonalSpace(RunObject* obj);
 	void DebugShowMap(int on);
 	void DebugShowObject(RunObject* obj, int on);
+	void DebugShowAllObjects(int on);
 	void ClearDiagnostics();
 	void SetDestinationPrecision(int cells);
 	void SetMovingTargetUpdate(int frames);

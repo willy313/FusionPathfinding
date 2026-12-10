@@ -21,6 +21,8 @@ bool Extension::Resolve(int fixedValue, float& x, float& y, float& radius, int* 
 	x = (float)ho->get_X();
 	y = (float)ho->get_Y();
 	radius = PathRadius(ho, sizePercent);
+	if (debugShowAll)
+		DebugNoteType(ho);
 
 	if (currentDirection)
 	{
@@ -32,6 +34,18 @@ bool Extension::Resolve(int fixedValue, float& x, float& y, float& radius, int* 
 #else
 	(void)fixedValue; (void)x; (void)y; (void)radius; (void)currentDirection;
 	return false;
+#endif
+}
+
+// "Show all object outlines": remembers the object type of an object the pathfinder works with (a short list)
+void Extension::DebugNoteType(HeaderObject* ho)
+{
+#ifdef _WIN32
+	const short oil = rhPtr->GetOIListIndexFromOi(ho->get_Oi());
+	if (oil >= 0 && std::find(debugSeenTypes.begin(), debugSeenTypes.end(), oil) == debugSeenTypes.end())
+		debugSeenTypes.push_back(oil);
+#else
+	(void)ho;
 #endif
 }
 
@@ -445,13 +459,13 @@ const TCHAR* Extension::Diagnostics()
 		"Backdrops: %s\r\n"
 		"Pathfinders: size %d%%, %d object types with personal space, %d remembered destinations, %d objects fleeing\r\n"
 		"Performance: destination precision %d, moving targets followed every %d frames, chase distance %s, %s, crowd spreading %.0f\r\n"
-		"Debug drawing: map %s, %d object types shown, drawing with: %s\r\n"
+		"Debug drawing: map %s, %d object types shown%s, drawing with: %s\r\n"
 		"Log file: %s\r\n----\r\n",
 		sys.map.width, sys.map.height, sys.map.cellSize, ObstacleCells(), (int)objectObstacles.size(), (int)sys.map.areas.size(),
 		backdrops,
 		sizePercent, (int)avoidGroups.size(), (int)sys.fields.size(), (int)fleeing.size(),
 		sys.precision, sys.followEvery, chase, cells, sys.crowdCost,
-		debugShowMap ? "on" : "off", (int)debugObjects.size(), debugMethodName,
+		debugShowMap ? "on" : "off", (int)debugObjects.size(), debugShowAll ? " (and all object outlines)" : "", debugMethodName,
 		logPath.empty() ? "none (kept in memory only)" : logPath.c_str());
 	text = line + FlowLog::Logger::Get().Text(40);
 	FP_CATCH("Diagnostics", Runtime.CopyString(_T("")))

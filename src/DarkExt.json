@@ -156,6 +156,10 @@
 					24,
 					"Show object outline on screen"
 				],
+				[
+					32,
+					"Show all object outlines on screen"
+				],
 				"Separator",
 				[
 					25,
@@ -679,6 +683,15 @@
 						"Strength (0 = off, 1 to 10; 6 = default)"
 					]
 				]
+			},
+			{
+				"Title": "Debug: show all object outlines on screen: %0",
+				"Parameters": [
+					[
+						"Integer",
+						"1 = show, 0 = hide"
+					]
+				]
 			}
 		],
 		"Conditions": [
@@ -1199,6 +1212,11 @@
 		],
 		"Properties": [
 			{
+				"Title": "Map",
+				"Info": "The grid the pathfinding works on.",
+				"Type": "Folder"
+			},
+			{
 				"Title": "Pathfinding resolution: cell size (pixels)",
 				"Info": "Pathfinding sees the frame as cells of this size, like pixels in a low-resolution image. Smaller cells follow walls and narrow gaps more precisely but are slower. 16 suits most games; try 8 for tight spaces.",
 				"Type": "Editbox Number",
@@ -1226,11 +1244,27 @@
 				"OldTitle": "Grid height (cells, 0 = fit frame)"
 			},
 			{
+				"Type": "FolderEnd"
+			},
+			{
+				"Title": "Obstacles",
+				"Info": "What blocks the paths.",
+				"Type": "Folder"
+			},
+			{
 				"Title": "Add backdrops as obstacles on start",
 				"Info": "Tick to turn backdrops whose obstacle type is Obstacle into obstacles when the frame starts (all layers). The Add backdrops as obstacles action does the same at any time.",
 				"Type": "Checkbox",
 				"DefaultState": false,
 				"OldTitle": "Import Fusion obstacles on start"
+			},
+			{
+				"Type": "FolderEnd"
+			},
+			{
+				"Title": "Performance",
+				"Info": "Less work per frame; see Performance in the readme.",
+				"Type": "Folder"
 			},
 			{
 				"Title": "Limit path calculations (cells per frame, 0 = no limit)",
@@ -1274,10 +1308,27 @@
 				"Maximum": 10
 			},
 			{
+				"Type": "FolderEnd"
+			},
+			{
+				"Title": "Debug",
+				"Info": "Drawing over the game while it runs, to see what the pathfinding sees.",
+				"Type": "Folder"
+			},
+			{
 				"Title": "Debug: show the map on screen",
 				"Info": "Tick to draw the map over the game while it runs: obstacles in red, areas to avoid in blue, and the cell lines. The Show map on screen action turns it on and off at any time. Objects in front of this object can cover the drawing.",
 				"Type": "Checkbox",
 				"DefaultState": false
+			},
+			{
+				"Title": "Debug: show all object outlines on screen",
+				"Info": "Tick to draw, over the game, the outline of every object the pathfinder works with (objects asking for a path, their targets, and objects with personal space): the cells too close to walls for their size, their pathfinding size (cyan circle), personal space (green circle), rectangle (dark red) and hotspot (magenta cross). The Show all object outlines on screen action turns it on and off at any time.",
+				"Type": "Checkbox",
+				"DefaultState": false
+			},
+			{
+				"Type": "FolderEnd"
 			}
 		]
 	}

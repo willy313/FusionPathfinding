@@ -65,7 +65,7 @@ for kind in ('Actions', 'Conditions', 'Expressions'):
             if len(prm[1]) > MAX_PROMPT: errors.append(f'{kind} {i} parameter {k}: prompt is {len(prm[1])} characters (max {MAX_PROMPT}): {prm[1]}')
 
 # Properties named in C++ must exist in the JSON
-titles = {p['Title'] for p in j['Properties']}
+titles = {p['Title'] for p in j['Properties'] if p['Type'] not in ('Folder', 'FolderEnd')}
 for name in re.findall(r'(?:GetPropertyNum|IsPropChecked|GetPropertyStr)\("([^"]+)"sv\)', cpp):
     if name not in titles: errors.append(f'property "{name}" used in C++ is not in DarkExt.json')
 
