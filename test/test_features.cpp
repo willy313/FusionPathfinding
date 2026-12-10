@@ -81,8 +81,14 @@ int main()
 		// Walking there ends on the exact position, whatever the block
 		const Vec2 end = Walk(80.f, 300.f, 2000, 2.f, [&](float x, float y) { return s.Query(x, y, 810.f, 210.f, 8.f); });
 		CHECK(std::fabs(end.x - 810.f) < 9.f && std::fabs(end.y - 210.f) < 9.f, "a mover walking to the target arrives at its exact position");
-		// A target in a wall is still reported as not clear
-		CHECK(s.Query(80.f, 300.f, 490.f, 300.f, 8.f).reachable && !s.Query(80.f, 300.f, 490.f, 300.f, 8.f).Clear(), "a target in a wall is not a clear path, with precision too");
+		// A target deep inside a wall is still reported as not clear (one just inside a wall's face counts as touched)
+		{
+			System t; t.ResizeMap(60, 40, 16.f, 0.f, 0.f);
+			Wall(t.map, 28, 5, 33, 34); // 96 px thick
+			t.precision = 4;
+			const Sample in = t.Query(80.f, 300.f, 496.f, 300.f, 8.f);
+			CHECK(in.reachable && !in.Clear(), "a target in a wall is not a clear path, with precision too");
+		}
 		CHECK(s.Query(80.f, 300.f, 810.f, 210.f, 8.f).Clear(), "a free target is a clear path");
 		// A thin wall between mover and target inside one block: no straight line, so the path is followed
 		System w; w.ResizeMap(40, 30, 16.f, 0.f, 0.f); w.precision = 6;
@@ -182,8 +188,8 @@ int main()
 		std::vector<Target> none;
 		a = s.QueryNearest(300.f, 300.f, 8.f, 6, none, &id);
 		CHECK(!a.reachable && id == System::NoTarget, "no destinations: no path and no nearest");
-		Wall(s.map, 10, 10, 12, 12);
-		std::vector<Target> walled = { { 44, 176.f, 176.f } };
+		Wall(s.map, 10, 10, 14, 14); // 80 px across, the destination in its middle
+		std::vector<Target> walled = { { 44, 200.f, 200.f } };
 		a = s.QueryNearest(400.f, 400.f, 8.f, 7, walled, &id);
 		CHECK(a.reachable && !a.Clear() && id == 44, "a destination in a wall is reached as near as possible, but not a clear path");
 		std::vector<Target> odd = { { 55, NaN, 100.f }, { 66, 1e30f, -1e30f } };
@@ -684,6 +690,43 @@ int main()
 		Wall(s.map, 40, 20, 59, 22); Wall(s.map, 40, 24, 59, 26); // a 1-cell corridor from x = 40 to the right edge
 		const Sample deep = s.Query(300.f, 300.f, 58.f * 16.f, 23.5f * 16.f, R);
 		CHECK(!deep.Clear(), "a target deep in a gap too narrow for the mover still has no clear path");
+	}
+
+	// ---- A target standing on top of a wall, in a cell the wall only clips ---------------------------------------
+	// (Found in a game: the player stood on a wall, its hotspot a few pixels above it but in a cell the wall touches,
+	// so counted as wall. The free cell found next to it was not the nearest one, but one two columns over, just out of
+	// reach: every enemy saw no clear path and stopped. They must see one wherever the player stands along the wall.)
+	{
+		System s; s.ResizeMap(80, 45, 16.f, 0.f, 0.f);
+		s.map.AddObjectCells(s.map.RectToCells(603.f, 90.f, 635.f, 714.f), +1);  // a vertical wall
+		s.map.AddObjectCells(s.map.RectToCells(187.f, 378.f, 1083.f, 410.f), +1); // the wall the player stands on (top at 378)
+		const float R = 11.3f; // a 32 x 32 enemy at the default size
+		int notClear = 0, asked = 0;
+		for (float px = 660.f; px <= 1070.f; px += 10.f)
+			for (float py = 360.f; py <= 377.f; py += 1.f)
+			{
+				Sample q;
+				for (int k = 0; k < 20 && !q.reachable; ++k) { s.Update(); q = s.Query(800.f, 550.f, px, py, R, 1); }
+				++asked;
+				notClear += !q.Clear();
+			}
+		// The same with the player as one of several destinations (DirectionToNearest)
+		int notClearNearest = 0;
+		for (float px = 660.f; px <= 1070.f; px += 10.f)
+			for (float py = 360.f; py <= 377.f; py += 1.f)
+			{
+				const std::vector<Target> players = { { 7, px, py } };
+				Sample q;
+				for (int k = 0; k < 20 && !q.reachable; ++k) { s.Update(); q = s.QueryNearest(800.f, 550.f, R, 3, players); }
+				notClearNearest += !q.Clear();
+			}
+		CHECK(notClearNearest == 0, "and so is it as one of several destinations");
+		printf("      player standing on a wall: no clear path for %d of %d spots\n", notClear, asked);
+		CHECK(notClear == 0, "a target standing right on top of a wall is reachable from below, round the wall's end");
+		// Nearest means nearest: of the free cells round a wall cell, the one straight above, not one off to the side
+		int cx = 50, cy = 23;
+		CHECK(NearestCell(s.map, cx, cy, 5, [&](int i) { return !s.map.BlockedFor(i, 16.f); }, true) && cx == 50 && cy == 21,
+		      "the nearest free cell is the nearest one, not the first one found on its ring");
 	}
 
 	// ---- "Limit path calculations" set far too low for the map: a path still gets finished --------------------------

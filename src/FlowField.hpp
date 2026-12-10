@@ -336,6 +336,7 @@ namespace FlowPath
 			SizeClass(radiusPx, cls, snapped);
 			FieldKey key; key.kind = FieldKind::Nearest; key.cls = cls; key.x = groupId; key.range = ChaseRange();
 			Field& f = Get(key, snapped);
+			f.closestStart = true;
 			HandOverSeeds(f, targets);
 			Build(f);
 			if (!f.ready) return Sample(); // (a nearest field answers from its previous build while it is rebuilt)
@@ -844,7 +845,7 @@ namespace FlowPath
 		// Where to aim for a destination at (x, y): the exact position when its cell is usable in this field,
 		// otherwise the nearest usable cell (or the cell the field grows from, (fallbackCX, fallbackCY)).
 		// A destination whose own cell is not usable still counts as reachable (not `blocked`) when the mover can
-		// touch it from the nearest usable cell: within its radius and a cell, with nothing in the way. A big mover
+		// touch it from the nearest usable cell: within its radius and a cell of that cell, with nothing in the way. A big mover
 		// keeps its middle off the walls, so a target standing against a wall is out of reach of its middle, but
 		// not of its body.
 		Aim AimAt(const Field& f, float x, float y, int fallbackCX, int fallbackCY) const
@@ -857,10 +858,15 @@ namespace FlowPath
 				return aim;
 			}
 			aim.blocked = true;
-			if (NearestUsableCell(map, f, cx, cy))
+			if (NearestUsableCell(map, f, cx, cy, f.kind == FieldKind::Single || f.closestStart))
 			{
-				// (NearestUsableCell only gives a cell with a straight line to the destination's cell)
-				const float dx = map.CenterX(cx) - x, dy = map.CenterY(cy) - y, reach = f.radius + map.cellSize;
+				// (NearestUsableCell only gives a cell with a straight line to the destination's cell.) Measured to the
+				// nearest point of that cell, as the mover can stand anywhere in it: a destination just above a wall
+				// whose cell the wall only clips is still within reach of the free cells above.
+				const float h = 0.5f * map.cellSize;
+				const float nx = (std::min)((std::max)(x, map.CenterX(cx) - h), map.CenterX(cx) + h);
+				const float ny = (std::min)((std::max)(y, map.CenterY(cy) - h), map.CenterY(cy) + h);
+				const float dx = nx - x, dy = ny - y, reach = f.radius + map.cellSize;
 				if (dx * dx + dy * dy <= reach * reach && map.InBounds(map.CellX(x), map.CellY(y))) aim.blocked = false;
 			}
 			else

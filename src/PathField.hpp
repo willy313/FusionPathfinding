@@ -32,6 +32,8 @@ namespace FlowPath
 		int startCX = -1, startCY = -1;  // Single: the cell the field grows from: the destination, or the nearest usable
 		                                 // cell when the destination is in a wall or too narrow for this size (-1 if none)
 		bool hasTarget = false;          // Single: a destination is set; Nearest and Flee: seeds have been given
+		bool closestStart = false;       // Nearest: a destination in a wall grows from the closest usable cell, as for
+		                                 // Single (the field for fleeing's threats keeps to the first one found)
 		float radius = 0.f;              // mover radius (rounded up to its size class) this field is for
 		float range = 0.f;               // in cells: cells farther than this by path are left unreached (0 = no limit)
 		std::uint64_t lastUsed = 0;      // tick of the last question asked of this field
@@ -370,7 +372,8 @@ namespace FlowPath
 			if (kind == FieldKind::Nearest) buildOwner.assign(n, -1); else buildOwner.clear();
 
 			// A destination in a wall (or somewhere too narrow for this size) grows from the nearest usable cell
-			// instead: anywhere on the map for a single destination, close by for one of several.
+			// instead (the closest one, which AimAt in FlowField.hpp aims for): anywhere on the map for a single
+			// destination, close by for one of several.
 			const int nearby = 4 + 2 * (int)std::ceil(radius / m.cellSize);
 			const int searchRing = kind == FieldKind::Single ? (std::max)(m.width, m.height) : nearby;
 			const auto free = [&c](int i) { return c[i] != Inf; };
@@ -381,7 +384,7 @@ namespace FlowPath
 				const bool onMap = sx == sd.cx && sy == sd.cy;
 				const bool isFree = onMap && free(m.Index(sx, sy));
 				bool found = isFree;
-				if (!isFree && kind != FieldKind::Flee) found = NearestCell(m, sx, sy, searchRing, free);
+				if (!isFree && kind != FieldKind::Flee) found = NearestCell(m, sx, sy, searchRing, free, kind == FieldKind::Single || closestStart);
 				const int label = (int)buildIds.size();
 				if (kind != FieldKind::Flee) // (a flee field seeds every cell: no need to keep track of each)
 				{
@@ -457,17 +460,18 @@ namespace FlowPath
 	// stands in cells too close to it for its size, and an object beyond the reach of a field that goes round a crowd
 	// stands in cells that field does not cover. Heading for such a cell walks the object through the wall. A position
 	// inside an obstacle itself is let out the shortest way, whatever is around.
-	inline bool NearestUsableCell(const Map& m, const Field& f, int& cx, int& cy)
+	// `closest`: see NearestCell.
+	inline bool NearestUsableCell(const Map& m, const Field& f, int& cx, int& cy, bool closest = false)
 	{
 		const int maxRing = 3 + (int)std::ceil(2.f * f.radius / m.cellSize);
 		const int sx = (std::min)((std::max)(cx, 0), m.width - 1), sy = (std::min)((std::max)(cy, 0), m.height - 1);
 		if (m.obstacle[(std::size_t)m.Index(sx, sy)])
-			return NearestCell(m, cx, cy, maxRing, [&f](int i) { return f.Usable(i); });
+			return NearestCell(m, cx, cy, maxRing, [&f](int i) { return f.Usable(i); }, closest);
 		const float x0 = m.CenterX(sx), y0 = m.CenterY(sy);
 		const auto wall = [&m](int i) { return m.obstacle[(std::size_t)i] != 0; };
 		return NearestCell(m, cx, cy, maxRing, [&](int i) {
 			return f.Usable(i) && LineIsClear(m, x0, y0, m.CenterX(i % m.width), m.CenterY(i / m.width), wall);
-		});
+		}, closest);
 	}
 
 	// Where a mover finally heads once it is close: the exact destination, or (when the destination is not usable for

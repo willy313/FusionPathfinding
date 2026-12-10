@@ -469,15 +469,23 @@ namespace FlowPath
 		}
 	};
 
-	// The usable cell nearest to (cx, cy), searching square rings outwards up to `maxRing` cells away. Only the cells
-	// on each ring are looked at, so even a search of the whole map costs no more than one look at each cell.
-	// Cells are tried in the same order on every call, so the answer never flickers between equally near cells.
+	// A usable cell near (cx, cy), searching square rings outwards up to `maxRing` cells away. Only the cells on each
+	// ring are looked at, so even a search of the whole map costs no more than one look at each cell. By default the
+	// first usable cell of the nearest ring that has one; with `closest`, the one nearest by straight distance between
+	// cell centres (a cell at a ring's corner is farther than one in the middle of the next ring's side). Cells are
+	// tried in the same order on every call, so the answer never flickers between equally near cells.
 	template<class Usable>
-	inline bool NearestCell(const Map& m, int& cx, int& cy, int maxRing, Usable usable)
+	inline bool NearestCell(const Map& m, int& cx, int& cy, int maxRing, Usable usable, bool closest = false)
 	{
 		const int bx = (std::min)((std::max)(cx, 0), m.width - 1), by = (std::min)((std::max)(cy, 0), m.height - 1);
+		long long best = -1; // squared distance (in cells) of the nearest usable cell found so far
+		const auto consider = [&](int x, int y) {
+			const long long dx = x - bx, dy = y - by, d = dx * dx + dy * dy;
+			if ((best < 0 || (closest && d < best)) && usable(m.Index(x, y))) { best = d; cx = x; cy = y; }
+		};
 		for (int r = 0; r <= maxRing; ++r)
 		{
+			if (best >= 0 && (!closest || (long long)r * r >= best)) break; // (every cell of this ring is at least r away)
 			if (bx - r < 0 && by - r < 0 && bx + r >= m.width && by + r >= m.height) break; // the ring is outside the map
 			const int y0 = (std::max)(by - r, 0), y1 = (std::min)(by + r, m.height - 1);
 			for (int y = y0; y <= y1; ++y)
@@ -486,17 +494,16 @@ namespace FlowPath
 				if (edgeRow)
 				{
 					const int x0 = (std::max)(bx - r, 0), x1 = (std::min)(bx + r, m.width - 1);
-					for (int x = x0; x <= x1; ++x)
-						if (usable(m.Index(x, y))) { cx = x; cy = y; return true; }
+					for (int x = x0; x <= x1; ++x) consider(x, y);
 				}
 				else
 				{
-					if (bx - r >= 0 && usable(m.Index(bx - r, y))) { cx = bx - r; cy = y; return true; }
-					if (r > 0 && bx + r < m.width && usable(m.Index(bx + r, y))) { cx = bx + r; cy = y; return true; }
+					if (bx - r >= 0) consider(bx - r, y);
+					if (r > 0 && bx + r < m.width) consider(bx + r, y);
 				}
 			}
 		}
-		return false;
+		return best >= 0;
 	}
 
 	// Whether a straight line from (x0, y0) to (x1, y1) (frame pixels) crosses no blocked cell. `blocked` says, for a
