@@ -21,7 +21,7 @@ for m in re.finditer(r'^\t(void|bool|float|int|const TCHAR\*)\s+(\w+)\(([^)]*)\)
 links = {k: {int(i): n for i, n in re.findall(r'Link%s\((\d+),\s*(\w+)\)' % k, cpp)} for k in ('Action', 'Condition', 'Expression')}
 TYPE = {'Integer': 'int', 'Float': 'float', 'Object': 'RunObject*', 'Text': 'constTCHAR*'}
 
-# Kept working for old events, but left out of the menus on purpose
+# Out of the menus on purpose, kept only so events made with them still load (removed actions do nothing)
 HIDDEN = {'Action': {4, 14, 15}, 'Condition': {4, 5}, 'Expression': set()}
 
 def flat_ids(menu):

@@ -60,7 +60,7 @@ Obstacles block. Areas to avoid only **cost extra**: units go round them when th
 Areas are part of the shared fields, so they suit things that do not move much. **Do not add the objects you are steering as areas to avoid** (the enemies themselves): each enemy would be pushed away from its own area. Use the next section for that.
 
 ## Personal space (crowds)
-`Give all Enemy personal space, radius 8 to 14 px` (menu: Pathfinders > Add personal space to object) is set once. From then on every enemy instance (also ones created later) pushes its neighbours apart whenever `Direction(...)` is asked for it, and never pushes itself.
+`Give all Enemy personal space, radius 8 to 14 px` (menu: Pathfinder > Add personal space to object) is set once. From then on every enemy instance (also ones created later) pushes its neighbours apart whenever `Direction(...)` is asked for it, and never pushes itself.
 
 **Personal space is a circle around the object's centre (its hotspot)**, not an extra margin around its whole body. Two objects start pushing each other when their circles touch, and may overlap a little (about a third of the circle) when something pulls them together, such as chasing the same target. With a radius of `0` the largest circle that fits inside the object's image is used. A circle smaller than the object lets bodies overlap more; a larger one keeps them further apart.
 
@@ -71,9 +71,9 @@ The push never drives a unit into a wall: near walls the part of the direction t
 Crowded corridors can still jam: avoidance nudges units apart, it does not plan routes for a queue.
 
 ## Pathfinder size
-`Set size of all pathfinder objects` (menu: Pathfinders) scales the size every object is given, in percent of its own size (100 = own size). Lower it if objects should fit through narrower gaps, raise it to keep them further from walls.
+`Set size of all pathfinder objects` (menu: Pathfinder) scales the size every object is given, in percent of its own size (100 = own size). Lower it if objects should fit through narrower gaps, raise it to keep them further from walls.
 
-## Debug drawing (menu: Debug)
+## Debug drawing (menu: Pathfinder debug)
 Shows how the extension sees your scene, **drawn over the game while it runs**. The parts below can be shown on their own or together:
 
 | Action | Shows |
@@ -132,7 +132,7 @@ The older "At least one of ... has a clear path / has reached" conditions are no
 ### Fleeing
 Fleeing leads away from a threat along real paths. The technique is known from roguelike games as a "flee map": it prefers places that are really far from the threat, so a fleeing object does not run into a dead end that only *looks* far away.
 
-The easy way is the action **Make object flee from object** (menu: Pathfinders) with the condition **Object is fleeing**. For example, enemies that see a grenade run from it, and chase the player otherwise:
+The easy way is the action **Make object flee from object** (menu: Pathfinder) with the condition **Object is fleeing**. For example, enemies that see a grenade run from it, and chase the player otherwise:
 
 ```
 * Directional pathfinder : Enemy can see Grenade (within 200 px)

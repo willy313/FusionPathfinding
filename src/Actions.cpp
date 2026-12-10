@@ -206,13 +206,12 @@ void Extension::AddBackdropObstacles(int layer)
 	FP_CATCH_VOID("AddBackdropObstacles")
 }
 
-// The first version of the action above, kept (out of the menus) so events made with it keep working.
+// The first version of the action above: removed, kept out of the menus and doing nothing, so events made with it
+// still load (use "Add backdrops as obstacles").
 void Extension::AddBackdropObstaclesOldAction(int layer)
 {
 	FlowLog::Mark(FlowLog::C_AddBackdropsOld, layer);
-	FP_TRY
-	ReadBackdrops(FusionLayer(layer, "Add Fusion obstacles on layer"), sys.map.AllCells(), false);
-	FP_CATCH_VOID("AddBackdropObstaclesOldAction")
+	FlowLog::Warn("RemovedAction", "Add Fusion obstacles on layer: this action has been removed, use Obstacles > Add backdrops as obstacles");
 }
 
 // For walls erased or added while the game runs: only this area is read again.

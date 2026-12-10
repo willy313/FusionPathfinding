@@ -73,7 +73,7 @@
 				]
 			],
 			[
-				"Pathfinders",
+				"Pathfinder",
 				[
 					19,
 					"Set size of all pathfinder objects"
@@ -142,7 +142,7 @@
 				]
 			],
 			[
-				"Debug",
+				"Pathfinder debug",
 				[
 					23,
 					"On screen",
@@ -174,79 +174,95 @@
 		"ConditionMenu": [
 			"Separator",
 			[
-				6,
-				"Path is clear",
-				true
+				"Obstacles",
+				[
+					0,
+					"Position is inside an obstacle"
+				]
 			],
 			[
-				6,
-				"Object has a clear path"
-			],
-			[
-				1,
-				"All objects have a clear path"
-			],
-			[
-				2,
-				"Path between positions is clear"
-			],
-			"Separator",
-			[
-				7,
-				"Destination reached",
-				true
-			],
-			[
-				7,
-				"Object has reached its destination"
-			],
-			[
-				3,
-				"All objects have reached their destination"
-			],
-			"Separator",
-			[
-				0,
-				"Obstacle check",
-				true
-			],
-			[
-				0,
-				"Position is inside an obstacle"
-			],
-			"Separator",
-			[
-				10,
-				"Fleeing",
-				true
-			],
-			[
-				10,
-				"Object is fleeing"
-			],
-			[
-				11,
-				"Object has reached its fleeing destination"
-			],
-			"Separator",
-			[
-				9,
-				"Line of sight",
-				true
-			],
-			[
-				9,
-				"Object can see object"
-			],
-			[
-				8,
-				"There is a line of sight between two positions"
+				"Pathfinder",
+				[
+					6,
+					"Path is clear",
+					true
+				],
+				[
+					6,
+					"Object has a clear path"
+				],
+				[
+					1,
+					"All objects have a clear path"
+				],
+				[
+					2,
+					"Path between positions is clear"
+				],
+				"Separator",
+				[
+					7,
+					"Destination reached",
+					true
+				],
+				[
+					7,
+					"Object has reached its destination"
+				],
+				[
+					3,
+					"All objects have reached their destination"
+				],
+				"Separator",
+				[
+					10,
+					"Fleeing",
+					true
+				],
+				[
+					10,
+					"Object is fleeing"
+				],
+				[
+					11,
+					"Object has reached its fleeing destination"
+				],
+				"Separator",
+				[
+					9,
+					"Line of sight",
+					true
+				],
+				[
+					9,
+					"Object can see object"
+				],
+				[
+					8,
+					"There is a line of sight between two positions"
+				]
 			]
 		],
 		"ExpressionMenu": [
 			"Separator",
 			[
-				"Direction",
+				"Obstacles",
+				[
+					6,
+					"Is position inside an obstacle?"
+				],
+				[
+					10,
+					"Number of cells covered by obstacles"
+				]
+			],
+			[
+				"Pathfinder",
+				[
+					0,
+					"Direction",
+					true
+				],
 				[
 					0,
 					"Direction from object A to object B"
@@ -255,12 +271,16 @@
 					1,
 					"Direction from position A to position B"
 				],
-				"Separator",
 				[
 					16,
 					"Direction to nearest object"
 				],
 				"Separator",
+				[
+					21,
+					"Direction when fleeing",
+					true
+				],
 				[
 					21,
 					"Direction of a fleeing object"
@@ -272,10 +292,13 @@
 				[
 					20,
 					"Direction away from position (flee)"
-				]
-			],
-			[
-				"Path",
+				],
+				"Separator",
+				[
+					2,
+					"Distance",
+					true
+				],
 				[
 					2,
 					"Path distance between objects"
@@ -292,7 +315,16 @@
 					18,
 					"Nearest object by path (Fixed value)"
 				],
+				[
+					14,
+					"Has the object reached its destination?"
+				],
 				"Separator",
+				[
+					4,
+					"Is path clear",
+					true
+				],
 				[
 					4,
 					"Is the path between objects clear?"
@@ -300,21 +332,6 @@
 				[
 					5,
 					"Is the path between positions clear?"
-				],
-				[
-					14,
-					"Has the object reached its destination?"
-				]
-			],
-			[
-				"Obstacles",
-				[
-					6,
-					"Is position inside an obstacle?"
-				],
-				[
-					10,
-					"Number of cells covered by obstacles"
 				]
 			],
 			[
@@ -405,7 +422,7 @@
 				]
 			},
 			{
-				"Title": "Add Fusion obstacles on layer %0 to the map (old action)",
+				"Title": "Add Fusion obstacles on layer %0 to the map (removed action, does nothing)",
 				"Parameters": [
 					[
 						"Integer",
