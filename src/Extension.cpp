@@ -45,16 +45,17 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 	LinkAction(15, RemoveAllPersonalSpace);
 	LinkAction(16, MakeObjectsFlee);
 	LinkAction(17, StopObjectsFleeing);
-	LinkAction(18, RebuildMap);
-	LinkAction(19, RebuildMapToFitFrame);
-	LinkAction(20, SetDestinationPrecision);
-	LinkAction(21, SetMovingTargetUpdate);
-	LinkAction(22, LimitCellsPerFrame);
-	LinkAction(23, SetMaxChaseDistance);
-	LinkAction(24, SetCrowdSpreading);
-	LinkAction(25, DebugShowMap);
-	LinkAction(26, DebugShowObject);
-	LinkAction(27, DebugShowAllObjects);
+	LinkAction(18, SetPathfindingResolution);
+	LinkAction(19, RebuildMap);
+	LinkAction(20, RebuildMapToFitFrame);
+	LinkAction(21, SetDestinationPrecision);
+	LinkAction(22, SetMovingTargetUpdate);
+	LinkAction(23, LimitCellsPerFrame);
+	LinkAction(24, SetMaxChaseDistance);
+	LinkAction(25, SetCrowdSpreading);
+	LinkAction(26, DebugShowMap);
+	LinkAction(27, DebugShowObject);
+	LinkAction(28, DebugShowAllObjects);
 
 	LinkCondition(0, PositionIsObstacle);
 	LinkCondition(1, ObjectIsOverTerrain);
@@ -149,7 +150,7 @@ void Extension::ForgetDestroyedObjects()
 			++it;
 			continue;
 		}
-		sys.map.AddObjectCells(it->second, -1);
+		sys.map.AddObjectCells(it->second.cells, -1);
 		it = objectObstacles.erase(it);
 	}
 	std::vector<int> gone;

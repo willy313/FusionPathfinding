@@ -32,6 +32,15 @@ void Extension::NewMap(int width, int height, int cellSize, int originX, int ori
 	if (width < 1 || height < 1)
 		FlowLog::Warn("MapSize", "%s: a map of %d x %d cells is too small, it is made at least 1 x 1", action, width, height);
 	sys.ResizeMap(width, height, (float)cellSize, (float)originX, (float)originY);
+	WarnMapSize(width, height, cellSize, action);
+	objectObstacles.clear();
+	backdropLayers.clear();
+}
+
+// After the map got a new size: says so if the cell size had to be raised, or if only a few paths fit in memory.
+// (width x height cells of cellSize px is what was asked for.)
+void Extension::WarnMapSize(int width, int height, int cellSize, const char* action)
+{
 	// A map of more than about a million cells gets bigger cells instead, covering the same area (see PathMap.hpp)
 	if (sys.map.cellSize != sys.map.requestedCellSize)
 		FlowLog::Warn("CellSizeRaised", "%s: a map of %d x %d cells of %d px is too big; the cell size is raised to %d px (%d x %d cells), "
@@ -46,7 +55,6 @@ void Extension::NewMap(int width, int height, int cellSize, int originX, int ori
 			"pathfinder's %.0f MB. With more destinations than that, paths are worked out again more often. Bigger cells use far "
 			"less: twice the cell size is a quarter of the memory", action, sys.map.width, sys.map.height, pathMB, fit,
 			(double)sys.memoryBudget / (1024.0 * 1024.0));
-	objectObstacles.clear();
 }
 
 // The size of the frame in cells of this size.
@@ -96,7 +104,7 @@ void Extension::ApplyObjectObstacles(bool add)
 			continue;
 		}
 		sys.map.AddObjectCells(cells, +1);
-		objectObstacles[fixedValue] = cells;
+		objectObstacles[fixedValue] = { cells, left, top, right, bottom };
 	}
 	sys.map.Refresh();
 #else
@@ -109,7 +117,7 @@ void Extension::ForgetObjectObstacle(int fixedValue)
 	const auto it = objectObstacles.find(fixedValue);
 	if (it == objectObstacles.end())
 		return;
-	sys.map.AddObjectCells(it->second, -1);
+	sys.map.AddObjectCells(it->second.cells, -1);
 	objectObstacles.erase(it);
 }
 
@@ -119,6 +127,8 @@ void Extension::ForgetObjectObstacle(int fixedValue)
 void Extension::ReadBackdrops(int fusionLayer, const FlowPath::CellRect& area, bool clearFirst)
 {
 #ifdef _WIN32
+	if (std::find(backdropLayers.begin(), backdropLayers.end(), fusionLayer) == backdropLayers.end())
+		backdropLayers.push_back(fusionLayer);
 	const FlowPath::CellRect r = sys.map.Clip(area);
 	if (!r.Valid())
 		return;
@@ -226,6 +236,7 @@ void Extension::RemoveBackdropObstacles()
 {
 	FP_TRY
 	sys.map.ClearBackdrops(sys.map.AllCells());
+	backdropLayers.clear();
 	sys.map.Refresh();
 	FP_CATCH_VOID("RemoveBackdropObstacles")
 }
@@ -235,6 +246,7 @@ void Extension::RemoveAllObstacles()
 	FP_TRY
 	sys.map.ClearObstacles();
 	objectObstacles.clear();
+	backdropLayers.clear();
 	sys.map.Refresh();
 	FP_CATCH_VOID("RemoveAllObstacles")
 }
@@ -494,6 +506,35 @@ void Extension::StopObjectsFleeing(RunObject*)
 ///
 /// MAP
 ///
+
+// The cell size, for the same area: the map is made again with cells of this size, and everything on it is kept:
+// objects added as obstacles (where they were added), backdrops (read again from the layers they were read from, as
+// they are now) and terrain. The remembered paths are worked out again when asked for.
+void Extension::SetPathfindingResolution(int cellSize)
+{
+	FP_TRY
+	const char* const action = "Set pathfinding resolution";
+	if (cellSize < 2)
+		FlowLog::Warn("MapCellSize", "%s: a cell size of %d px is too small, 2 px is used", action, cellSize);
+	cellSize = (std::max)(cellSize, 2);
+	if ((float)cellSize == sys.map.requestedCellSize)
+		return; // the same as now: nothing to do (and the paths are kept)
+	const double areaW = (double)sys.map.width * sys.map.cellSize, areaH = (double)sys.map.height * sys.map.cellSize;
+	sys.SetCellSize((float)cellSize);
+	WarnMapSize((int)(std::min)(std::ceil(areaW / cellSize), 2.0e9), (int)(std::min)(std::ceil(areaH / cellSize), 2.0e9), cellSize, action);
+	for (auto& kv : objectObstacles)
+	{
+		ObjectObstacle& o = kv.second;
+		o.cells = sys.map.RectToCells(o.left, o.top, o.right, o.bottom);
+		if (o.cells.Valid())
+			sys.map.AddObjectCells(o.cells, +1);
+	}
+	const std::vector<int> layers = backdropLayers;
+	for (const int layer : layers)
+		ReadBackdrops(layer, sys.map.AllCells(), false);
+	sys.map.Refresh();
+	FP_CATCH_VOID("SetPathfindingResolution")
+}
 
 void Extension::RebuildMap(int width, int height, int cellSize, int originX, int originY)
 {

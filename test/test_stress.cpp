@@ -72,6 +72,29 @@ int main()
 		CHECK(tall.map.height <= Map::MaxSide && tall.map.height * tall.map.cellSize >= 200000.f, "a side too long for the map gets bigger cells too");
 	}
 
+	// ---- Another cell size for the same map ("Set pathfinding resolution"): same area, terrain kept ---------------
+	{
+		System s; s.ResizeMap(50, 40, 16.f, 32.f, -16.f); // 800 x 640 px from (32, -16)
+		TerrainArea mud; mud.x0 = 100.f; mud.y0 = 100.f; mud.x1 = 300.f; mud.y1 = 200.f; mud.multiplier = 3.f; mud.type = s.map.TerrainType("mud");
+		s.map.SetTerrain(7, mud);
+		s.map.AddObjectCells(s.map.RectToCells(400.f, 0.f, 420.f, 500.f), +1);
+		s.Query(50.f, 50.f, 700.f, 500.f, 8.f);
+		s.SetCellSize(10.f);
+		const Map& m = s.map;
+		CHECK(m.cellSize == 10.f && m.width == 80 && m.height == 64 && m.originX == 32.f && m.originY == -16.f, "a new cell size keeps the map's area and corner");
+		CHECK(s.fields.empty() && m.ObstacleCount() == 0, "the paths are worked out again, and obstacles are left to be added again");
+		s.map.Refresh(); // (terrain is laid onto the cells at the next refresh, as after any change)
+		const int at = m.Index(m.CellX(200.f), m.CellY(150.f));
+		CHECK(m.terrain.size() == 1 && m.TerrainCostFor(at) == 3.f && m.TerrainName(m.TerrainTypeFor(at)) == "mud", "terrain is kept at a new cell size");
+		const Sample a = s.Query(50.f, 50.f, 700.f, 500.f, 8.f);
+		CHECK(a.reachable && Finite(a), "paths work at the new cell size");
+		s.SetCellSize(3.f); s.SetCellSize(NaN); s.SetCellSize(-5.f);
+		CHECK(m.cellSize > 0.f && m.width * m.cellSize >= 800.f && m.height * m.cellSize >= 640.f, "odd cell sizes still cover the same area");
+		System huge; huge.ResizeMap(1000, 1000, 16.f, 0.f, 0.f);
+		huge.SetCellSize(1.f);
+		CHECK(huge.map.requestedCellSize == 1.f && huge.map.cellSize > 1.f && huge.map.CellCount() <= Map::MaxCells, "a cell size too small for the map is raised");
+	}
+
 	// ---- Terrain areas added at a new position every frame: at most 1000, the oldest is replaced -------------------
 	{
 		System s; s.ResizeMap(100, 100, 16.f, 0.f, 0.f);

@@ -140,6 +140,21 @@ namespace FlowPath
 			++version;
 		}
 
+		// The same area at another cell size (the map's corner stays put; the far edges move out to the next whole
+		// cell). Terrain is kept, as it is given in pixels; obstacles are not, the caller adds them again.
+		void SetCellSize(float cell)
+		{
+			const double areaW = (double)width * cellSize, areaH = (double)height * cellSize;
+			const float asked = (std::isfinite(cell) && cell >= 1.f) ? (std::min)(cell, 1.0e6f) : 16.f;
+			// (cells too small for even MaxSide of them across are raised by Resize anyway; this keeps the counts in range)
+			const double c = (std::max)({ (double)asked, std::ceil(areaW / MaxSide), std::ceil(areaH / MaxSide) });
+			const auto keep = terrain;
+			Resize((int)std::ceil(areaW / c - 1e-9), (int)std::ceil(areaH / c - 1e-9), (float)c, originX, originY);
+			requestedCellSize = asked;
+			terrain = keep;
+			terrainChanged = !terrain.empty();
+		}
+
 		std::size_t CellCount() const { return (std::size_t)width * (std::size_t)height; }
 		bool InBounds(int cx, int cy) const { return cx >= 0 && cy >= 0 && cx < width && cy < height; }
 		int Index(int cx, int cy) const { return cy * width + cx; }

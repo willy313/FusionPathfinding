@@ -494,6 +494,16 @@ namespace FlowPath
 		void ResizeMap(int w, int h, float cell, float ox, float oy)
 		{
 			map.Resize(w, h, cell, ox, oy);
+			ForgetPaths();
+		}
+		// Another cell size for the same area, keeping the terrain (see Map::SetCellSize)
+		void SetCellSize(float cell)
+		{
+			map.SetCellSize(cell);
+			ForgetPaths();
+		}
+		void ForgetPaths()
+		{
 			fields.clear();
 			lastField = nullptr;
 			lastReady.clear();

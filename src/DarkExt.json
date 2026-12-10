@@ -110,10 +110,14 @@
 				],
 				[
 					18,
-					"Rebuild map with a custom size"
+					"Set pathfinding resolution"
 				],
 				[
 					19,
+					"Rebuild map with a custom size"
+				],
+				[
+					20,
 					"Rebuild map to cover the whole frame"
 				]
 			],
@@ -121,38 +125,38 @@
 			[
 				"Performance",
 				[
-					20,
+					21,
 					"Destination precision"
 				],
 				[
-					21,
+					22,
 					"Update moving target every N frames"
 				],
 				[
-					22,
+					23,
 					"Limit path calculations per frame"
 				],
 				[
-					23,
+					24,
 					"Maximum chase distance"
 				],
 				[
-					24,
+					25,
 					"Crowd spreading"
 				]
 			],
 			[
 				"Pathfinder debug",
 				[
-					25,
+					26,
 					"Show map on screen"
 				],
 				[
-					26,
+					27,
 					"Show object outline on screen"
 				],
 				[
-					27,
+					28,
 					"Show all object outlines on screen"
 				]
 			],
@@ -583,6 +587,15 @@
 					[
 						"Object",
 						"Objects that should stop fleeing"
+					]
+				]
+			},
+			{
+				"Title": "Set pathfinding resolution to cells of %0 px (keeps obstacles and terrain)",
+				"Parameters": [
+					[
+						"Integer",
+						"Cell size in pixels (smaller = more detail, slower, more memory)"
 					]
 				]
 			},
@@ -1178,7 +1191,7 @@
 			},
 			{
 				"Title": "Pathfinding resolution: cell size (pixels)",
-				"Info": "Pathfinding sees the frame as cells of this size, like pixels in a low-resolution image. Smaller cells follow walls and narrow gaps more precisely but are slower and use more memory: halving the cell size uses four times as much. On large frames, small cells can use a lot of RAM: the remembered paths are kept within 64 MB, but then fewer fit at once and paths are worked out again more often. A map of more than about a million cells gets bigger cells automatically (with a warning; CellSize gives the size used). 16 suits most games; try 8 for tight spaces, 32 or more on very large frames.",
+				"Info": "Pathfinding sees the frame as cells of this size, like pixels in a low-resolution image. Smaller cells follow walls and narrow gaps more precisely but are slower and use more memory: halving the cell size uses four times as much. On large frames, small cells can use a lot of RAM: the remembered paths are kept within 64 MB, but then fewer fit at once and paths are worked out again more often. A map of more than about a million cells gets bigger cells automatically (with a warning; CellSize gives the size used). The action Set pathfinding resolution changes it while the game runs. 16 suits most games; try 8 for tight spaces, 32 or more on very large frames.",
 				"Type": "Editbox Number",
 				"DefaultState": 16,
 				"Minimum": 2,

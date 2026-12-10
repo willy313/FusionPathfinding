@@ -85,8 +85,13 @@ public:
 	bool readBackdropsOnStart = false;  // property: read the backdrops on the first frame (Handle)
 	int backdropPrecision = 0;          // 0 = a cell is an obstacle if any part of it touches one; 1 = only if its middle half does
 	int sizePercent = 100;              // pathfinding size of objects as a percentage of their own size
-	// Objects added as obstacles: Fixed value -> the cells they cover, so they can be moved or removed exactly.
-	std::unordered_map<int, FlowPath::CellRect> objectObstacles;
+	// Objects added as obstacles: Fixed value -> the cells they cover, so they can be moved or removed exactly, and
+	// their rectangle when added (frame pixels), so they can be added again at another cell size.
+	struct ObjectObstacle { FlowPath::CellRect cells; float left, top, right, bottom; };
+	std::unordered_map<int, ObjectObstacle> objectObstacles;
+	// The Fusion layers backdrops were read from (-1 = all), so they can be read again at another cell size (a layer
+	// only refreshed in an area counts too: at another cell size it is read in full)
+	std::vector<int> backdropLayers;
 	// Object types whose instances keep their distance from each other (see Crowd.hpp): personal space around the
 	// hotspot (radius 0 = automatic; minRadius 0 = the same as radius)
 	struct AvoidGroup { short oil; float radius, minRadius; };
@@ -140,6 +145,7 @@ public:
 	// Helpers of the actions (Actions.cpp)
 	// ======================================
 	void NewMap(int width, int height, int cellSize, int originX, int originY, const char* action);
+	void WarnMapSize(int width, int height, int cellSize, const char* action);
 	void FrameSizeInCells(int cellSize, int& width, int& height) const;
 	void ApplyObjectObstacles(bool add);
 	void ForgetObjectObstacle(int fixedValue);
@@ -204,6 +210,7 @@ public:
 	void MakeObjectsFlee(RunObject* obj, RunObject* threat, int safeDistance, float stretch);
 	void StopObjectsFleeing(RunObject* obj);
 	// Map
+	void SetPathfindingResolution(int cellSize);
 	void RebuildMap(int width, int height, int cellSize, int originX, int originY);
 	void RebuildMapToFitFrame(int cellSize);
 	// Performance
