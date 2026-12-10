@@ -663,6 +663,29 @@ int main()
 		CHECK(growing > 8.f && growing < 16.f && s.crowd.Find(1)->r == 16.f, "once apart they grow back to their full space, slowly");
 	}
 
+	// ---- A target standing against a wall, where a big mover's middle cannot go -----------------------------------
+	// (Found in a game: the player hugged a wall, so its spot was too close to the wall for the enemies' size; they
+	// saw no clear path and stopped, though they could have touched the player.)
+	{
+		System s; s.ResizeMap(60, 40, 16.f, 0.f, 0.f);
+		Wall(s.map, 0, 0, 0, 39);                    // the left wall
+		Wall(s.map, 30, 10, 59, 10);                  // a wall with a target behind it
+		const float R = 20.f;                         // the enemy's radius: its middle keeps 20 px off walls
+		const float px = 16.f + 6.f, py = 300.f;      // the player's hotspot 6 px from the left wall
+		const Sample before = s.Query(500.f, 400.f, px, py, R);
+		CHECK(before.reachable && before.Clear(), "a target against a wall counts as reachable for a mover that can touch it");
+		float ex = 500.f, ey = 400.f;
+		for (int i = 0; i < 400; ++i) { const Sample a = s.Query(ex, ey, px, py, R); if (a.atTarget) break; ex += a.vec.x * 3.f; ey += a.vec.y * 3.f; }
+		CHECK(std::hypot(px - ex, py - ey) <= R + 16.f, "and the mover goes right up to it");
+		// But not through a wall: a target just behind the thin wall is still out of reach from this side
+		const Sample behind = s.Query(500.f, 400.f, 700.f, 10.f * 16.f - 4.f, R);
+		CHECK(!behind.Clear() || behind.distance > 200.f, "a target on the other side of a wall is not counted as touched through it");
+		// Nor deep inside a gap far too narrow for the mover
+		Wall(s.map, 40, 20, 59, 22); Wall(s.map, 40, 24, 59, 26); // a 1-cell corridor from x = 40 to the right edge
+		const Sample deep = s.Query(300.f, 300.f, 58.f * 16.f, 23.5f * 16.f, R);
+		CHECK(!deep.Clear(), "a target deep in a gap too narrow for the mover still has no clear path");
+	}
+
 	// ---- "Limit path calculations" set far too low for the map: a path still gets finished --------------------------
 	// (Found in a game: a limit of 1 cell per frame on a map of about a million cells. A path would have taken hours,
 	// so the enemy never got a direction while the player walked about and new paths piled up.)

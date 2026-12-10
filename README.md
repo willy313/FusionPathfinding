@@ -76,7 +76,9 @@ The push never drives a unit into a wall: near walls the part of the direction t
 Crowded corridors can still jam: avoidance nudges units apart, it does not plan routes for a queue.
 
 ## Pathfinder size
-`Set size of all pathfinder objects` (menu: Pathfinder) scales the size every object is given, in percent of its own size (100 = own size). Lower it if objects should fit through narrower gaps, raise it to keep them further from walls.
+`Set size of all pathfinder objects` (menu: Pathfinder) scales the size every object is given, in percent of its own size: 100 = a circle that reaches the farthest corner of its image, so its whole image fits. The default is **50**: for a square sprite with its hotspot in the middle, a circle a little smaller than its body (about 70% of its half width), so objects fit through gaps about as wide as they are; paths still keep away from walls where there is room. Lower it if objects should fit through narrower gaps, raise it (up to 100 or more) to keep them further from walls, for example if their corners catch on walls.
+
+A target standing against a wall, where a big object's middle cannot go, still counts as reachable when the object can touch it from the nearest spot it can reach (within its size and a cell, with no wall in between): **has a clear path** is true and `HasPath` is 1, and the object goes right up to it. A target behind a wall, or deep in a gap too narrow for the object, still has no clear path.
 
 ## Debug drawing (menu: Pathfinder debug)
 Shows how the extension sees your scene, **drawn over the game while it runs**. The parts below can be shown on their own or together:

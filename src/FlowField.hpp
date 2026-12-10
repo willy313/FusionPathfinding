@@ -843,6 +843,10 @@ namespace FlowPath
 
 		// Where to aim for a destination at (x, y): the exact position when its cell is usable in this field,
 		// otherwise the nearest usable cell (or the cell the field grows from, (fallbackCX, fallbackCY)).
+		// A destination whose own cell is not usable still counts as reachable (not `blocked`) when the mover can
+		// touch it from the nearest usable cell: within its radius and a cell, with nothing in the way. A big mover
+		// keeps its middle off the walls, so a target standing against a wall is out of reach of its middle, but
+		// not of its body.
 		Aim AimAt(const Field& f, float x, float y, int fallbackCX, int fallbackCY) const
 		{
 			Aim aim;
@@ -853,7 +857,13 @@ namespace FlowPath
 				return aim;
 			}
 			aim.blocked = true;
-			if (!NearestUsableCell(map, f, cx, cy))
+			if (NearestUsableCell(map, f, cx, cy))
+			{
+				// (NearestUsableCell only gives a cell with a straight line to the destination's cell)
+				const float dx = map.CenterX(cx) - x, dy = map.CenterY(cy) - y, reach = f.radius + map.cellSize;
+				if (dx * dx + dy * dy <= reach * reach && map.InBounds(map.CellX(x), map.CellY(y))) aim.blocked = false;
+			}
+			else
 			{
 				if (fallbackCX < 0) return aim; // nowhere to go
 				cx = fallbackCX; cy = fallbackCY;

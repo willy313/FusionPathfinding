@@ -84,7 +84,7 @@ public:
 	FlowPath::System sys;               // the map, the remembered path fields and personal space (FlowField.hpp)
 	bool readBackdropsOnStart = false;  // property: read the backdrops on the first frame (Handle)
 	int backdropPrecision = 0;          // 0 = a cell is an obstacle if any part of it touches one; 1 = only if its middle half does
-	int sizePercent = 100;              // pathfinding size of objects as a percentage of their own size
+	int sizePercent = 50;               // pathfinding size of objects as a percentage of their own size (see PathRadius)
 	// Objects added as obstacles: Fixed value -> the cells they cover, so they can be moved or removed exactly, and
 	// their rectangle when added (frame pixels), so they can be added again at another cell size.
 	struct ObjectObstacle { FlowPath::CellRect cells; float left, top, right, bottom; };
