@@ -257,42 +257,6 @@ const std::vector<FlowPath::Target>* Extension::InstancesOf(int fixedValue, int&
 #endif
 }
 
-// All instances of the object chosen in an object parameter (an object-list number; a qualifier gives the instances of
-// all its objects), picked or not. Collected once per frame.
-const std::vector<FlowPath::Target>* Extension::InstancesOfList(short objectList)
-{
-#ifdef _WIN32
-	if (instanceListsTick != sys.tick)
-	{
-		instanceLists.clear();
-		instanceListsTick = sys.tick;
-	}
-	const int key = 0x10000 + objectList;
-	for (const InstanceList& l : instanceLists)
-		if (l.key == key)
-			return &l.targets;
-	InstanceList list;
-	list.key = key;
-	if (objectList != -1)
-		for (auto pObj : DarkEdif::ObjectIterator(rhPtr, objectList, DarkEdif::Selection::All))
-		{
-			HeaderObject* const ho = pObj ? pObj->get_rHo() : nullptr;
-			if (!ho)
-				continue;
-			FlowPath::Target t;
-			t.id = ho->GetFixedValue();
-			t.x = (float)ho->get_X();
-			t.y = (float)ho->get_Y();
-			list.targets.push_back(t);
-		}
-	instanceLists.push_back(std::move(list));
-	return &instanceLists.back().targets;
-#else
-	(void)objectList;
-	return nullptr;
-#endif
-}
-
 // Shared by the three "nearest" expressions: asking all three for the same objects in one frame costs one lookup each.
 FlowPath::Sample Extension::AskNearest(int fixedA, int fixedAnyTarget, float& ax, float& ay, float& aRadius, int* currentDirection, int* nearestId)
 {
@@ -362,11 +326,11 @@ float Extension::FleeDirection(int fixedA, int fixedThreat, int safeDistance, fl
 }
 
 // ---- Objects told to flee ("Make object flee from object") -----------------------------------------------------------
-// The object runs from every instance of the threat object at once, so it never runs from one into another. It stops
-// fleeing once it is the safe distance away from all of them by path, or has reached the best spot it can (the
-// farthest it can get, a corner it cannot leave, or as close as the others let it get), so it never stands pushing
-// into a wall or its neighbours. When the threats are gone (destroyed), it keeps
-// fleeing from where they last were, until it is that far from there too (or "Stop fleeing" is used).
+// The object runs from all the threat instances it was told to flee from at once, so it never runs from one into
+// another. It stops fleeing once it is the safe distance away from all of them by path, or has reached the best spot
+// it can (the farthest it can get, a corner it cannot leave, or as close as the others let it get), so it never
+// stands pushing into a wall or its neighbours. When a threat is gone (destroyed), it keeps fleeing from where it
+// last was, until it is that far from there too (or "Stop fleeing" is used).
 
 bool Extension::StillFleeing(int fixedValue, float x, float y, float radius, FlowPath::Sample* answer)
 {
@@ -374,29 +338,24 @@ bool Extension::StillFleeing(int fixedValue, float x, float y, float radius, Flo
 	if (it == fleeing.end())
 		return false;
 	FleeState& f = it->second;
-	const std::vector<FlowPath::Target>* threats = InstancesOfList(f.threatList);
-	if (threats)
+#ifdef _WIN32
+	// Where its threats are now; one that is gone stays where it was last seen
+	for (FlowPath::Target& t : f.threats)
+		if (RunObject* const obj = Runtime.RunObjPtrFromFixed(t.id))
+			if (HeaderObject* const ho = obj->get_rHo())
+			{
+				t.x = (float)ho->get_X();
+				t.y = (float)ho->get_Y();
+			}
+#endif
+	if (f.threats.empty())
 	{
-		LastThreats& last = lastThreats[f.threatList];
-		if (!threats->empty())
-		{
-			if (last.tick != sys.tick || last.targets.size() != threats->size())
-				last.targets = *threats; // (once per frame)
-			last.tick = sys.tick;
-		}
-		else if (!last.targets.empty())
-			threats = &last.targets; // all gone: keep fleeing from where they were
-	}
-	const FlowPath::Sample s = (threats && !threats->empty())
-		? sys.QueryFleeMany(x, y, radius, 0x20000 + f.threatList, *threats, f.safeDistance, f.stretch)
-		: FlowPath::Sample();
-	if (!threats || threats->empty())
-	{
-		fleeing.erase(it); // nothing to run from
+		fleeing.erase(it);
 		return false;
 	}
+	const FlowPath::Sample s = sys.QueryFleeMany(x, y, radius, f.group, f.threats, f.safeDistance, f.stretch);
 	// Safe, at the best spot it can reach, or no longer getting anywhere (the spot it runs to is taken by others, or
-	// it is pinned in a corner by them): fleeing is over, it has arrived
+	// it is pinned in a corner by them): fleeing is over, it has arrived.
 	// (No answer yet, while the fields are still being calculated, is not the end.)
 	if (s.safe || s.atTarget || (s.reachable && f.progress.Stalled(s, sys.tick, sys.map.cellSize)))
 	{

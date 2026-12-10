@@ -442,8 +442,9 @@ void Extension::SetMaxChaseDistance(int pixels)
 	FP_CATCH_VOID("SetMaxChaseDistance")
 }
 
-// Makes the picked instances flee from every instance of the threat object (see FleeingDirection in Expressions.cpp).
-// Doing it again while they flee only updates the settings. They stop by themselves once safe.
+// Makes the picked instances flee from the picked instances of the threat object (all of them if the event picked
+// none, see FleeingDirection in Expressions.cpp). Doing it again while they flee updates the settings and adds threats
+// they did not know yet. They stop by themselves once safe.
 void Extension::MakeObjectsFlee(RunObject*, RunObject*, int safeDistance, float stretch)
 {
 	FlowLog::Mark(FlowLog::C_MakeFlee, safeDistance, 0, stretch);
@@ -451,8 +452,17 @@ void Extension::MakeObjectsFlee(RunObject*, RunObject*, int safeDistance, float 
 #ifdef _WIN32
 	Runtime.CancelRepeatingObjectAction();
 	const short oil = Runtime.GetOIListIndexFromObjectParam(0);
-	const short threat = Runtime.GetOIListIndexFromObjectParam(1);
-	if (oil == -1 || threat == -1)
+	const short threatList = Runtime.GetOIListIndexFromObjectParam(1);
+	std::vector<FlowPath::Target> threats;
+	if (threatList != -1)
+		for (auto pObj : DarkEdif::ObjectIterator(rhPtr, threatList, DarkEdif::Selection::Implicit))
+			if (HeaderObject* const ho = pObj ? pObj->get_rHo() : nullptr)
+			{
+				FlowPath::Target t;
+				t.id = ho->GetFixedValue(); t.x = (float)ho->get_X(); t.y = (float)ho->get_Y();
+				threats.push_back(t);
+			}
+	if (oil == -1 || threats.empty())
 	{
 		FlowLog::Warn("FleeNone", "Make object flee: the %s has no instances at the moment, ignored", oil == -1 ? "object that should flee" : "threat");
 		return;
@@ -465,11 +475,34 @@ void Extension::MakeObjectsFlee(RunObject*, RunObject*, int safeDistance, float 
 		if (!ho)
 			continue;
 		const int fixed = ho->GetFixedValue();
-		const auto it = fleeing.find(fixed);
-		// Already fleeing from the same object (this action is usually done every frame the threat is seen): only the
-		// settings change, so it keeps track of whether it still gets anywhere
-		FleeState& state = (it != fleeing.end() && it->second.threatList == threat) ? it->second : (fleeing[fixed] = FleeState());
-		state.threatList = threat; state.safeDistance = (float)(std::max)(safeDistance, 0); state.stretch = stretch;
+		// Already fleeing (this action is usually done every frame the threat is seen): the settings change and new
+		// threats are added, but it keeps track of whether it still gets anywhere
+		FleeState& state = fleeing[fixed];
+		bool added = false;
+		for (const FlowPath::Target& t : threats)
+		{
+			if (t.id == fixed)
+				continue; // (not from itself, when both are the same object)
+			const auto known = std::find_if(state.threats.begin(), state.threats.end(), [&t](const FlowPath::Target& k) { return k.id == t.id; });
+			if (known == state.threats.end()) { state.threats.push_back(t); added = true; }
+		}
+		if (state.threats.empty())
+		{
+			fleeing.erase(fixed);
+			continue;
+		}
+		if (added || state.group == 0)
+		{
+			// Objects that flee from the same threats share one calculation: the group names the set
+			std::vector<int> ids;
+			for (const FlowPath::Target& t : state.threats) ids.push_back(t.id);
+			std::sort(ids.begin(), ids.end());
+			std::uint32_t h = 2166136261u;
+			for (const int id : ids) { h ^= (std::uint32_t)id; h *= 16777619u; }
+			state.group = (int)(0x40000000u | (h & 0x3FFFFFFFu));
+		}
+		state.safeDistance = (float)(std::max)(safeDistance, 0);
+		state.stretch = stretch;
 		fleeReached.erase(fixed);
 	}
 #else

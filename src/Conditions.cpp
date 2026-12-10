@@ -75,7 +75,7 @@ template<class Test> bool Extension::PickObjects(int objectList, Test passes)
 #ifdef _WIN32
 	const bool negated = ConditionIsNegated(Runtime);
 	// The instances to keep, per object type (a qualifier such as "Group.Enemies" holds several types)
-	std::vector<std::pair<objInfoList*, std::vector<HeaderObject*>>> kept;
+	PickedList kept;
 	for (auto pObj : DarkEdif::ObjectIterator(rhPtr, (short)objectList, DarkEdif::Selection::Implicit))
 	{
 		HeaderObject* const ho = pObj ? pObj->get_rHo() : nullptr;
@@ -88,8 +88,18 @@ template<class Test> bool Extension::PickObjects(int objectList, Test passes)
 		if (passes(ho) != negated)
 			it->second.push_back(ho);
 	}
-	// Fusion's list of picked instances: the type points at the first, each instance at the next.
+	return SetPicked(kept) != negated;
+#else
+	(void)objectList; (void)passes;
+	return false;
+#endif
+}
+
+bool Extension::SetPicked(const PickedList& kept)
+{
 	bool any = false;
+#ifdef _WIN32
+	// Fusion's list of picked instances: the type points at the first, each instance at the next.
 	for (const auto& k : kept)
 	{
 		objInfoList* const type = k.first;
@@ -101,11 +111,10 @@ template<class Test> bool Extension::PickObjects(int objectList, Test passes)
 			keep[i]->set_NextSelected(i + 1 < keep.size() ? keep[i + 1]->get_Number() : (short)-1);
 		any |= !keep.empty();
 	}
-	return any != negated;
 #else
-	(void)objectList; (void)passes;
-	return false;
+	(void)kept;
 #endif
+	return any;
 }
 
 // Picks the instances that have a clear path to the target (the first picked instance of the second object).
@@ -214,26 +223,50 @@ bool Extension::ObjectCanSeeObject(int objectListA, int objectListB, int distanc
 	FlowLog::Mark(FlowLog::C_CondCanSee, objectListA, objectListB, (float)distance);
 	FP_TRY
 #ifdef _WIN32
-	struct Seen { HeaderObject* ho; float x, y; };
+	struct Seen { HeaderObject* ho; float x, y; bool seen; };
 	std::vector<Seen> others;
 	for (auto pB : DarkEdif::ObjectIterator(rhPtr, (short)objectListB, DarkEdif::Selection::Implicit))
 		if (HeaderObject* const ho = pB ? pB->get_rHo() : nullptr)
-			others.push_back({ ho, (float)ho->get_X(), (float)ho->get_Y() });
+			others.push_back({ ho, (float)ho->get_X(), (float)ho->get_Y(), false });
 	const float maxD2 = distance > 0 ? (float)distance * (float)distance : -1.f;
-	return PickObjects(objectListA, [&](HeaderObject* ho) {
+	std::vector<objInfoList*> typesA;
+	const bool result = PickObjects(objectListA, [&](HeaderObject* ho) {
+		if (std::find(typesA.begin(), typesA.end(), ho->get_OiList()) == typesA.end())
+			typesA.push_back(ho->get_OiList());
 		const float ax = (float)ho->get_X(), ay = (float)ho->get_Y();
-		for (const Seen& b : others)
+		bool sees = false;
+		for (Seen& b : others)
 		{
 			if (b.ho == ho)
 				continue; // (the same instance, when both are the same object)
 			const float dx = b.x - ax, dy = b.y - ay;
 			if (maxD2 >= 0.f && dx * dx + dy * dy > maxD2)
 				continue;
-			if (sys.CanSee(ax, ay, b.x, b.y))
-				return true;
+			if ((!b.seen || !sees) && sys.CanSee(ax, ay, b.x, b.y))
+				b.seen = sees = true; // (each one is checked until seen, so that all the seen ones get picked)
 		}
-		return false;
+		return sees;
 	});
+	// Like Fusion's collision conditions, the second object's instances that are seen are picked too, so "Make Enemy
+	// flee from Grenade" in the same event makes them flee from the grenades they saw, not from every grenade. (Not
+	// when negated, or when both are the same object: then only the first object's instances are picked.)
+	if (result && !ConditionIsNegated(Runtime))
+	{
+		PickedList keptB;
+		for (const Seen& b : others)
+		{
+			objInfoList* const type = b.ho->get_OiList();
+			if (std::find(typesA.begin(), typesA.end(), type) != typesA.end())
+				continue;
+			auto it = std::find_if(keptB.begin(), keptB.end(), [type](const auto& k) { return k.first == type; });
+			if (it == keptB.end())
+				it = keptB.insert(keptB.end(), { type, {} });
+			if (b.seen)
+				it->second.push_back(b.ho);
+		}
+		SetPicked(keptB);
+	}
+	return result;
 #else
 	(void)objectListA; (void)objectListB; (void)distance;
 	return false;

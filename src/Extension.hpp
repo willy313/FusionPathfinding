@@ -99,6 +99,9 @@ public:
 	bool EvaluateObjects(int objectListA, int objectListB, int distance, bool reachedMode, bool any);
 	// Shared by the conditions that pick: keeps the instances that pass (or fail, when negated).
 	template<class Test> bool PickObjects(int objectList, Test passes);
+	// Makes these Fusion's picked instances, per object type (an empty list picks none of that type). Returns whether any are.
+	using PickedList = std::vector<std::pair<objInfoList*, std::vector<HeaderObject*>>>;
+	bool SetPicked(const PickedList& kept);
 	// "Has this object reached its destination?" The answer for the whole crowd, worked out once per frame and target.
 	struct ReachCache { std::uint64_t tick = ~0ull; int fixedB = 0; int distance = -1; std::size_t agents = 0; std::vector<char> reached; };
 	ReachCache reachCache;
@@ -110,21 +113,20 @@ public:
 	// All instances of the object type that one instance (by Fixed value) belongs to, as destinations for the "nearest"
 	// expressions; collected once per frame and type. Null if the Fixed value is not an object.
 	const std::vector<FlowPath::Target>* InstancesOf(int fixedValue, int& groupId);
-	const std::vector<FlowPath::Target>* InstancesOfList(short objectList); // the same, for an object parameter
-	struct InstanceList { int key; std::vector<FlowPath::Target> targets; }; // key: the type's oi, or 0x10000 + an object-list number
+	struct InstanceList { int key; std::vector<FlowPath::Target> targets; }; // key: the type's oi
 	std::vector<InstanceList> instanceLists; // this frame's lists
 	std::uint64_t instanceListsTick = ~0ull;
 	// Objects told to flee ("Make object flee from object"): Fixed value -> what from, and how
-	struct FleeState { short threatList; float safeDistance; float stretch; FlowPath::FleeProgress progress; };
+	// The threats are the instances it was told to flee from (by Fixed value, id), with where they were last seen, so
+	// it keeps fleeing from that spot after one is gone (a mine that disappeared, a grenade that exploded). Other
+	// instances of the same object, such as a mine dropped later somewhere else, don't count until the action is
+	// done again for them.
+	struct FleeState { std::vector<FlowPath::Target> threats; int group = 0; float safeDistance = 0.f, stretch = 1.f; FlowPath::FleeProgress progress; };
 	std::unordered_map<int, FleeState> fleeing;
 	// Objects whose fleeing ended by itself (safe, or as far as they can get): Fixed value -> where it ended. Kept
 	// until they flee again or "Stop fleeing" is used; "has reached its fleeing destination" is true while they stay there.
 	struct FleeEnd { float x, y; };
 	std::unordered_map<int, FleeEnd> fleeReached;
-	// Per threat object: where its instances were when last seen, so objects keep fleeing from that spot after the
-	// threat is gone (a mine that disappeared, a grenade that exploded)
-	struct LastThreats { std::uint64_t tick = 0; std::vector<FlowPath::Target> targets; };
-	std::unordered_map<short, LastThreats> lastThreats;
 	// Whether the object is still fleeing (it stops once safe), with the answer for it.
 	bool StillFleeing(int fixedValue, float x, float y, float radius, FlowPath::Sample* answer);
 	FlowPath::Sample AskNearest(int fixedA, int fixedAnyTarget, float& ax, float& ay, float& aRadius, int* currentDirection, int* nearestId);
