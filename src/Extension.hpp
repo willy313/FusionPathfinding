@@ -88,7 +88,7 @@ public:
 	// Objects added as obstacles: Fixed value -> the cells they cover, so they can be moved or removed exactly.
 	std::unordered_map<int, FlowPath::CellRect> objectObstacles;
 	// Object types whose instances keep their distance from each other (see Crowd.hpp)
-	struct AvoidGroup { short oil; float radius; }; // radius = personal space around the hotspot (0 = automatic)
+	struct AvoidGroup { short oil; float radius, minRadius; }; // personal space around the hotspot (radius 0 = automatic; minRadius 0 = same)
 	std::vector<AvoidGroup> avoidGroups;
 	// The last time backdrops were read (shown by Diagnostics$)
 	struct BackdropRead { int count = 0, cells = 0, obstacles = 0, layer = -1; };
@@ -177,7 +177,7 @@ public:
 	void AddPositionToAvoid(int x, int y, int radius);
 	void RemoveObjectsToAvoid(RunObject* obj);
 	void RemoveAllAreasToAvoid();
-	void GivePersonalSpace(RunObject* obj, int radius);
+	void GivePersonalSpace(RunObject* obj, int minRadius, int maxRadius);
 	void RemoveAllPersonalSpace();
 	void LimitCellsPerFrame(int cells);
 	void RefreshBackdropsInArea(int x, int y, int width, int height, int layer);

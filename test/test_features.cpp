@@ -423,11 +423,11 @@ int main()
 			"........................................",
 		};
 		struct Result { int arrived = 0, shaking = 0, farSide = 0; float mean = 0.f; double ms = 0.0; };
-		const auto run = [&](int N, float spreading, std::size_t cellsPerFrame) {
+		const auto run = [&](int N, float spreading, std::size_t cellsPerFrame, float maxR = 10.f, float minR = -1.f) {
 			System s; s.ResizeMap(40, 23, 32.f, 0.f, 0.f);
 			s.crowdCost = spreading; s.cellsPerFrame = cellsPerFrame;
 			for (int y = 0; y < 23; ++y) for (int x = 0; x < 40; ++x) if (level[y][x] == '#') Wall(s.map, x, y, x, y);
-			const float tx = 432.f, ty = 368.f, pr = 10.f, rad = 11.f;
+			const float tx = 432.f, ty = 368.f, rad = 11.f;
 			std::vector<Vec2> u, prev((std::size_t)N);
 			std::vector<int> flips((std::size_t)N, 0);
 			for (int i = 0; i < N; ++i) u.push_back({ 960.f + (float)(i % 13) * 22.f, 100.f + (float)(i / 13) * 14.f });
@@ -437,8 +437,9 @@ int main()
 			{
 				s.Update();
 				s.crowd.Clear();
-				for (int i = 0; i < N; ++i) { Agent a; a.id = i + 1; a.x = u[i].x; a.y = u[i].y; a.r = pr; a.pathR = rad; s.crowd.Add(a); }
+				for (int i = 0; i < N; ++i) { Agent a; a.id = i + 1; a.x = u[i].x; a.y = u[i].y; a.r = maxR; a.rMin = minR; a.pathR = rad; s.crowd.Add(a); }
 				s.crowd.Rebuild();
+				s.UpdateSpacing();
 				reached = s.CrowdReached(tx, ty, 99, 64.f);
 				for (int i = 0; i < N; ++i)
 				{
@@ -481,6 +482,47 @@ int main()
 			CHECK(spread.arrived == N && spread.shaking == 0 && spread.farSide >= 3, msg);
 			printf("      time per frame for the whole crowd: %.3f ms with crowd spreading, %.3f ms without\n", on.ms, off.ms);
 		}
+		// Personal space 16 px that may squeeze to 8 px: the crowd packs in closer round the player
+		for (int N : { 30, 100 })
+		{
+			const Result fixed = run(N, 6.f, 0, 16.f), squeeze = run(N, 6.f, 0, 16.f, 8.f);
+			char msg[220];
+			std::snprintf(msg, sizeof msg, "%d enemies with personal space 16 px, or 8 to 16 px: all settle (%d and %d arrived, %d and %d turning back and forth)",
+				N, fixed.arrived, squeeze.arrived, fixed.shaking, squeeze.shaking);
+			CHECK(fixed.arrived == N && squeeze.arrived == N && fixed.shaking == 0 && squeeze.shaking == 0, msg);
+			std::snprintf(msg, sizeof msg, "  squeezing packs them closer: %.0f px from the player on average, %d on its far side (without: %.0f px, %d)",
+				squeeze.mean, squeeze.farSide, fixed.mean, fixed.farSide);
+			CHECK(squeeze.mean < fixed.mean * 0.8f && squeeze.farSide > fixed.farSide, msg);
+		}
+	}
+
+	// Personal space that gives way: objects standing pressed together squeeze (here down to their minimum), one that
+	// keeps moving keeps its full space, and once apart they grow back slowly
+	{
+		System s; s.ResizeMap(20, 20, 32.f, 0.f, 0.f);
+		float moverX = 400.f;
+		const auto frame = [&](bool apart) {
+			s.Update();
+			s.crowd.Clear();
+			Agent a; a.r = 16.f; a.rMin = 8.f; a.pathR = 8.f;
+			a.id = 1; a.x = 100.f; a.y = 100.f; s.crowd.Add(a);
+			a.id = 2; a.x = apart ? 200.f : 112.f; a.y = 100.f; s.crowd.Add(a);
+			moverX -= 2.f; a.id = 3; a.x = moverX; a.y = 400.f; s.crowd.Add(a); // alone, moving
+			a.id = 4; a.x = 600.f; a.y = 300.f; a.rMin = -1.f; s.crowd.Add(a);  // no minimum, touching nobody
+			a.id = 5; a.x = 615.f; a.y = 300.f; s.crowd.Add(a);                // no minimum, touching 4
+			s.crowd.Rebuild();
+			s.UpdateSpacing();
+		};
+		for (int t = 0; t < 10; ++t) frame(false);
+		const float early = s.crowd.Find(1)->r;
+		for (int t = 0; t < 60; ++t) frame(false);
+		const float r1 = s.crowd.Find(1)->r, r2 = s.crowd.Find(2)->r, r3 = s.crowd.Find(3)->r, r5 = s.crowd.Find(5)->r;
+		CHECK(early == 16.f && r1 == 8.f && r2 == 8.f && r3 == 16.f && r5 == 16.f,
+			"objects standing touching squeeze to their minimum after a while; a moving one and ones without a minimum keep their space");
+		for (int t = 0; t < 30; ++t) frame(true);
+		const float growing = s.crowd.Find(1)->r;
+		for (int t = 0; t < 120; ++t) frame(true);
+		CHECK(growing > 8.f && growing < 16.f && s.crowd.Find(1)->r == 16.f, "once apart they grow back to their full space, slowly");
 	}
 
 	printf(fails ? "\n%d FAILED\n" : "\nALL FEATURE TESTS PASSED\n", fails);

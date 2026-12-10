@@ -483,7 +483,7 @@
 				"Title": "Remove all areas to avoid"
 			},
 			{
-				"Title": "Give all %0 personal space, radius %1 px (0 = automatic)",
+				"Title": "Give all %0 personal space, radius %1 to %2 px (0 = automatic)",
 				"Parameters": [
 					[
 						"Object",
@@ -491,7 +491,11 @@
 					],
 					[
 						"Integer",
-						"Personal space radius in pixels (0 = automatic)"
+						"Minimum radius in px, when crowded or stuck (0 = same as maximum)"
+					],
+					[
+						"Integer",
+						"Maximum radius in px, kept when there is room (0 = automatic)"
 					]
 				]
 			},
@@ -1214,7 +1218,7 @@
 			{
 				"Title": "Map",
 				"Info": "The grid the pathfinding works on.",
-				"Type": "Folder"
+				"Type": "Group"
 			},
 			{
 				"Title": "Pathfinding resolution: cell size (pixels)",
@@ -1244,12 +1248,9 @@
 				"OldTitle": "Grid height (cells, 0 = fit frame)"
 			},
 			{
-				"Type": "FolderEnd"
-			},
-			{
 				"Title": "Obstacles",
 				"Info": "What blocks the paths.",
-				"Type": "Folder"
+				"Type": "Group"
 			},
 			{
 				"Title": "Add backdrops as obstacles on start",
@@ -1259,12 +1260,9 @@
 				"OldTitle": "Import Fusion obstacles on start"
 			},
 			{
-				"Type": "FolderEnd"
-			},
-			{
 				"Title": "Performance",
 				"Info": "Less work per frame; see Performance in the readme.",
-				"Type": "Folder"
+				"Type": "Group"
 			},
 			{
 				"Title": "Limit path calculations (cells per frame, 0 = no limit)",
@@ -1308,12 +1306,9 @@
 				"Maximum": 10
 			},
 			{
-				"Type": "FolderEnd"
-			},
-			{
 				"Title": "Debug",
 				"Info": "Drawing over the game while it runs, to see what the pathfinding sees.",
-				"Type": "Folder"
+				"Type": "Group"
 			},
 			{
 				"Title": "Debug: show the map on screen",
@@ -1326,9 +1321,6 @@
 				"Info": "Tick to draw, over the game, the outline of every object the pathfinder works with (objects asking for a path, their targets, and objects with personal space): the cells too close to walls for their size, their pathfinding size (cyan circle), personal space (green circle), rectangle (dark red) and hotspot (magenta cross). The Show all object outlines on screen action turns it on and off at any time.",
 				"Type": "Checkbox",
 				"DefaultState": false
-			},
-			{
-				"Type": "FolderEnd"
 			}
 		]
 	}

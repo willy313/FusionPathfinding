@@ -17,8 +17,11 @@ namespace FlowPath
 	{
 		int id = 0;        // the object's Fixed value
 		float x = 0.f, y = 0.f;
-		float r = 0.f;     // personal space radius
+		float r = 0.f;     // personal space radius: when added, the one it keeps when it can (System::UpdateSpacing
+		                   // then makes it smaller while the object is stuck among others, down to rMin)
 		float pathR = 0.f; // the radius pathfinding uses for this object
+		float rMin = -1.f; // the smallest personal space it may squeeze down to (below 0: never squeezes)
+		float rMax = 0.f;  // set by Crowd::Add: r as given
 	};
 
 	// All objects with personal space this frame, indexed by position (cells of a coarse grid) and by Fixed value.
@@ -36,6 +39,8 @@ namespace FlowPath
 			if (!std::isfinite(a.x) || !std::isfinite(a.y)) return;
 			a.x = SafeCoordinate(a.x); a.y = SafeCoordinate(a.y);
 			a.r = std::isnan(a.r) ? 0.5f : (std::min)((std::max)(a.r, 0.5f), 2048.f);
+			a.rMax = a.r;
+			a.rMin = (std::isnan(a.rMin) || a.rMin < 0.f) ? a.r : (std::min)((std::max)(a.rMin, 0.5f), a.r);
 			a.pathR = std::isnan(a.pathR) ? 0.f : (std::min)((std::max)(a.pathR, 0.f), 2048.f);
 			agents.push_back(a);
 		}
@@ -43,7 +48,7 @@ namespace FlowPath
 		void Rebuild()
 		{
 			maxRadius = 0.f;
-			for (const Agent& a : agents) maxRadius = (std::max)(maxRadius, a.r);
+			for (const Agent& a : agents) maxRadius = (std::max)(maxRadius, (std::max)(a.r, a.rMax));
 			cellSize = (std::max)(32.f, 2.f * maxRadius);
 			const std::size_t n = agents.size();
 
@@ -78,6 +83,9 @@ namespace FlowPath
 			const auto it = std::lower_bound(byId.begin(), byId.end(), std::pair<int, std::uint32_t>(id, 0));
 			return (it != byId.end() && it->first == id) ? &agents[it->second] : nullptr;
 		}
+
+		// The largest personal space in the index (as added: Agent.rMax)
+		float MaxRadius() const { return maxRadius; }
 
 		// Sum of pushes away from everybody overlapping the object's personal space (itself left out). Each push has a
 		// length of 0 (circles just touching) to 3 (on top of each other). Circles may overlap a little: an object that
@@ -117,11 +125,11 @@ namespace FlowPath
 			for (std::size_t head = 0; head < queue.size(); ++head)
 			{
 				const Agent& a = agents[queue[head]];
-				ForEachNear(a.x, a.y, (a.r + maxRadius) * slack, [&](const Agent& o) {
+				ForEachNear(a.x, a.y, (a.rMax + maxRadius) * slack, [&](const Agent& o) {
 					const std::size_t k = (std::size_t)(&o - agents.data());
 					if (reached[k]) return;
 					const float dx = a.x - o.x, dy = a.y - o.y;
-					if (std::sqrt(dx * dx + dy * dy) <= (a.r + o.r) * slack) { reached[k] = 1; queue.push_back(k); }
+					if (std::sqrt(dx * dx + dy * dy) <= (a.rMax + o.rMax) * slack) { reached[k] = 1; queue.push_back(k); }
 				});
 			}
 			return reached;
@@ -140,7 +148,7 @@ namespace FlowPath
 		{
 			std::vector<char> reached(core);
 			reached.resize(agents.size(), 0);
-			const auto footprint = [](const Agent& a) { const float r = a.r > 0.f ? a.r : a.pathR; return 4.f * r * r; };
+			const auto footprint = [](const Agent& a) { const float r = a.rMin > 0.f ? a.rMin : a.pathR; return 4.f * r * r; };
 			const auto isSettled = [&](std::size_t i) { return settled && i < settled->size() && (*settled)[i]; };
 			std::vector<char> queued(agents.size(), 0);
 			float packed = 0.f;
@@ -151,11 +159,11 @@ namespace FlowPath
 			std::priority_queue<Item, std::vector<Item>, std::greater<Item>> next;
 			const auto touch = [&](std::size_t i) {
 				const Agent& a = agents[i];
-				ForEachNear(a.x, a.y, (a.r + maxRadius) * slack, [&](const Agent& o) {
+				ForEachNear(a.x, a.y, (a.rMax + maxRadius) * slack, [&](const Agent& o) {
 					const std::size_t k = (std::size_t)(&o - agents.data());
 					if (reached[k] || queued[k] || k >= dist.size() || !(dist[k] < Inf)) return;
 					const float dx = a.x - o.x, dy = a.y - o.y;
-					if (std::sqrt(dx * dx + dy * dy) <= (a.r + o.r) * slack) { queued[k] = 1; next.push({ dist[k], k }); }
+					if (std::sqrt(dx * dx + dy * dy) <= (a.rMax + o.rMax) * slack) { queued[k] = 1; next.push({ dist[k], k }); }
 				});
 			};
 			for (std::size_t i = 0; i < reached.size(); ++i)
@@ -220,7 +228,8 @@ namespace FlowPath
 			}
 		}
 
-		// Calls f for every object in the index cells within `reach` of (x, y).
+	public:
+		// Calls f for every object in the index cells within `reach` of (x, y) (and some a little farther).
 		template<class F> void ForEachNear(float x, float y, float reach, F f) const
 		{
 			const int rings = (std::min)(8, (int)std::ceil(reach / cellSize));

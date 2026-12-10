@@ -68,12 +68,14 @@ void Extension::RefreshAgents()
 			a.id = ho->GetFixedValue();
 			a.x = (float)ho->get_X();
 			a.y = (float)ho->get_Y();
-			a.r = g.radius > 0.f ? g.radius : InscribedRadius(ho); // personal space around the hotspot
+			a.r = g.radius > 0.f ? g.radius : InscribedRadius(ho); // personal space around the hotspot, when there is room
+			a.rMin = g.minRadius > 0.f ? (std::min)(g.minRadius, a.r) : -1.f; // when crowded (see System::UpdateSpacing)
 			a.pathR = PathRadius(ho, sizePercent);                 // what pathfinding uses for this object
 			sys.crowd.Add(a); // Crowd ignores unusable values (not finite, absurd sizes)
 		}
 #endif
 	sys.crowd.Rebuild();
+	sys.UpdateSpacing();
 }
 
 // ---- Reaching the destination ----------------------------------------------------------------------------------

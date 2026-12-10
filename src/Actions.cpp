@@ -350,9 +350,9 @@ void Extension::RemoveAllAreasToAvoid()
 /// not call CancelRepeatingObjectAction(): they usually run in "Start of Frame" while Fusion is still setting up, and
 /// cancelling is a fatal error when the runtime is not in the expected state.
 
-void Extension::GivePersonalSpace(RunObject*, int radius)
+void Extension::GivePersonalSpace(RunObject*, int minRadius, int maxRadius)
 {
-	FlowLog::Mark(FlowLog::C_GiveSpace, radius);
+	FlowLog::Mark(FlowLog::C_GiveSpace, maxRadius);
 	FP_TRY
 #ifdef _WIN32
 	const short oil = Runtime.GetOIListIndexFromObjectParam(0);
@@ -361,14 +361,18 @@ void Extension::GivePersonalSpace(RunObject*, int radius)
 		FlowLog::Warn("GiveSpaceNone", "Give personal space: no object list for the chosen object (no instances yet?), ignored");
 		return;
 	}
-	const float radiusPx = (float)(std::max)(radius, 0);
+	const float radiusPx = (float)(std::max)(maxRadius, 0), minPx = (float)(std::max)(minRadius, 0);
+	if (minPx > 0.f && radiusPx > 0.f && minPx > radiusPx)
+		FlowLog::Warn("GiveSpaceMinMax", "Give personal space: minimum %d px is larger than maximum %d px, the maximum is used for both", minRadius, maxRadius);
 	const auto it = std::find_if(avoidGroups.begin(), avoidGroups.end(), [oil](const AvoidGroup& g) { return g.oil == oil; });
 	if (it != avoidGroups.end())
-		it->radius = radiusPx;
+	{
+		it->radius = radiusPx; it->minRadius = minPx;
+	}
 	else
-		avoidGroups.push_back({ oil, radiusPx });
+		avoidGroups.push_back({ oil, radiusPx, minPx });
 #else
-	(void)radius;
+	(void)minRadius; (void)maxRadius;
 #endif
 	FP_CATCH_VOID("GivePersonalSpace")
 }

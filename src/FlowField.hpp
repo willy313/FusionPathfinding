@@ -141,6 +141,49 @@ namespace FlowPath
 			return last.answer;
 		}
 
+		// ---- Personal space that gives way ----
+		// An object with a smaller minimum personal space (Agent.rMin) keeps its full space while it gets on, and
+		// squeezes towards the minimum while it is stuck: it has hardly moved for stuckTicks frames and still
+		// overlaps another object (so it only gets as small as the crowd presses it). So a crowd blocking a narrow way packs tighter and lets the others through, and objects
+		// arriving at a packed group can come closer. Squeezing takes squeezeTicks frames, growing back (once free
+		// again) growTicks, so the spacing changes slowly instead of jumping back and forth.
+		int stuckTicks = 30, squeezeTicks = 20, growTicks = 120;
+		// Call every frame after crowd.Rebuild(): sets each object's personal space (Agent.r) for this frame. Calling
+		// it again in the same frame (the crowd rebuilt after a change) only sets the radii again.
+		void UpdateSpacing()
+		{
+			std::vector<Agent>& agents = crowd.agents;
+			// Their current space first, so that "touching" below is measured with everybody's current space
+			for (Agent& a : agents)
+			{
+				if (!(a.rMin < a.rMax)) { a.r = a.rMax; continue; }
+				Spacing& s = spacing[a.id];
+				if (s.seen + 1 < tick || s.seen == 0) { s = Spacing(); s.ax = a.x; s.ay = a.y; s.anchorTick = tick; }
+				s.seen = tick;
+				a.r = a.rMax - s.squeeze * (a.rMax - a.rMin);
+			}
+			for (Agent& a : agents)
+			{
+				if (!(a.rMin < a.rMax)) continue;
+				Spacing& s = spacing[a.id];
+				if (s.stepped == tick) continue;
+				s.stepped = tick;
+				// Getting on: moved more than half its space since the anchor
+				const float mx = a.x - s.ax, my = a.y - s.ay;
+				if (mx * mx + my * my > 0.25f * a.rMax * a.rMax) { s.ax = a.x; s.ay = a.y; s.anchorTick = tick; }
+				bool touching = false;
+				crowd.ForEachNear(a.x, a.y, a.r + crowd.MaxRadius(), [&](const Agent& o) {
+					if (touching || o.id == a.id) return;
+					const float dx = a.x - o.x, dy = a.y - o.y, range = (a.r + o.r) * 1.05f;
+					touching = dx * dx + dy * dy <= range * range;
+				});
+				const bool stuck = touching && tick - s.anchorTick >= (std::uint64_t)(std::max)(stuckTicks, 1);
+				s.squeeze = stuck ? (std::min)(1.f, s.squeeze + 1.f / (float)(std::max)(squeezeTicks, 1))
+					: (std::max)(0.f, s.squeeze - 1.f / (float)(std::max)(growTicks, 1));
+				a.r = a.rMax - s.squeeze * (a.rMax - a.rMin);
+			}
+		}
+
 		// Which objects of the crowd have reached the destination (bx, by): the ones within `distance` pixels of it
 		// by path, and the ones packed in around them (see Crowd::ReachedByPackedClump). One entry per crowd object,
 		// in the order of crowd.agents. Call after crowd.Rebuild().
@@ -315,6 +358,8 @@ namespace FlowPath
 				it = (it->second.seen + 2 < tick) ? crowdWait.erase(it) : std::next(it);
 			for (auto it = crowdRoutes.begin(); it != crowdRoutes.end();)
 				it = (it->second.tick + 2 < tick) ? crowdRoutes.erase(it) : std::next(it);
+			for (auto it = spacing.begin(); it != spacing.end();)
+				it = (it->second.seen + 2 < tick) ? spacing.erase(it) : std::next(it);
 			map.Refresh();
 			for (auto it = fields.begin(); it != fields.end();)
 				it = (tick - it->second.lastUsed > idleTicks) ? fields.erase(it) : std::next(it);
@@ -352,6 +397,8 @@ namespace FlowPath
 		// is calculated over several frames
 		std::unordered_map<FieldKey, FieldKey, FieldKeyHash> lastReady;
 		// Per (destination, crowd object): its best path distance lately (see CrowdReached)
+		struct Spacing { float squeeze = 0.f, ax = 0.f, ay = 0.f; std::uint64_t anchorTick = 0, seen = 0, stepped = ~0ull; };
+		std::unordered_map<int, Spacing> spacing; // per crowd object with a minimum personal space (UpdateSpacing)
 		struct CrowdWait { float best = Inf, plain = Inf; std::uint64_t since = 0, seen = 0; std::uint32_t build = 0; bool route = false; };
 		std::unordered_map<std::uint64_t, CrowdWait> crowdWait;
 		FieldKey lastRecorded;
@@ -551,7 +598,7 @@ namespace FlowPath
 				const Agent& a = crowd.agents[i];
 				if (i < dist.size() && dist[i] < Inf) farthest = (std::max)(farthest, dist[i]);
 				// the cells its personal space covers (at least the one it stands in)
-				const float r = (std::max)(a.r, a.pathR);
+				const float r = (std::max)(a.rMax, a.pathR);
 				const int cx0 = ClampX(map.CellX(a.x - r)), cx1 = ClampX(map.CellX(a.x + r));
 				const int cy0 = ClampY(map.CellY(a.y - r)), cy1 = ClampY(map.CellY(a.y + r));
 				const int own = map.Index(ClampX(map.CellX(a.x)), ClampY(map.CellY(a.y)));
