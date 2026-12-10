@@ -444,13 +444,13 @@ const TCHAR* Extension::Diagnostics()
 		"Map: %d x %d cells of %.0f px, %d cells hold obstacles, %d objects added as obstacles, %d areas to avoid\r\n"
 		"Backdrops: %s\r\n"
 		"Pathfinders: size %d%%, %d object types with personal space, %d remembered destinations, %d objects fleeing\r\n"
-		"Performance: destination precision %d, moving targets followed every %d frames, chase distance %s, %s\r\n"
+		"Performance: destination precision %d, moving targets followed every %d frames, chase distance %s, %s, crowd spreading %.0f\r\n"
 		"Debug drawing: map %s, %d object types shown, drawing with: %s\r\n"
 		"Log file: %s\r\n----\r\n",
 		sys.map.width, sys.map.height, sys.map.cellSize, ObstacleCells(), (int)objectObstacles.size(), (int)sys.map.areas.size(),
 		backdrops,
 		sizePercent, (int)avoidGroups.size(), (int)sys.fields.size(), (int)fleeing.size(),
-		sys.precision, sys.followEvery, chase, cells,
+		sys.precision, sys.followEvery, chase, cells, sys.crowdCost,
 		debugShowMap ? "on" : "off", (int)debugObjects.size(), debugMethodName,
 		logPath.empty() ? "none (kept in memory only)" : logPath.c_str());
 	text = line + FlowLog::Logger::Get().Text(40);

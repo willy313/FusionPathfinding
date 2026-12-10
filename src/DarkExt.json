@@ -135,6 +135,10 @@
 				[
 					28,
 					"Maximum chase distance"
+				],
+				[
+					31,
+					"Crowd spreading"
 				]
 			],
 			[
@@ -664,6 +668,15 @@
 					[
 						"Object",
 						"Objects that should stop fleeing"
+					]
+				]
+			},
+			{
+				"Title": "Set crowd spreading to %0 (0 = off, 1 to 10)",
+				"Parameters": [
+					[
+						"Integer",
+						"Strength (0 = off, 1 to 10; 6 = default)"
 					]
 				]
 			}
@@ -1251,6 +1264,14 @@
 				"DefaultState": 0,
 				"Minimum": 0,
 				"Maximum": 10000000
+			},
+			{
+				"Title": "Crowd spreading (0 = off, 1 to 10)",
+				"Info": "Objects with personal space that arrive at a crowd round their target go round it to the free side, so the crowd gathers on all sides of the target instead of piling up behind. Higher = they go further round. Costs one extra path calculation near the target while a crowd gathers there (at most every 10 frames, or every N frames of Update moving targets if that is higher). 0 = off.",
+				"Type": "Editbox Number",
+				"DefaultState": 6,
+				"Minimum": 0,
+				"Maximum": 10
 			},
 			{
 				"Title": "Debug: show the map on screen",

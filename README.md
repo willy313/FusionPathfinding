@@ -85,7 +85,7 @@ The drawing is made when Fusion draws the extension object, so objects drawn in 
 | Condition (menu) | Use |
 |---|---|
 | **Object has a clear path** (Path is clear) | Picks the instances of the first object that have a clear path to the target, like Fusion's own object conditions: the actions of the event apply to those alone. Negated, it picks the ones without a path. The event runs if at least one instance passes |
-| **Object has reached its destination** (Destination reached) | Picks the instances that are within the given distance of the target, or touch a clump of objects with personal space that is, as long as that clump is packed around the target. A queue of objects that only touch each other, with free room left near the target, keeps moving and fills that room first; in a narrow corridor the queue counts as arrived. One touching the clump that has not got any closer for a second (60 frames) has arrived too, so nobody stands pushing and turning back and forth |
+| **Object has reached its destination** (Destination reached) | Picks the instances that are within the given distance of the target, or touch a clump of objects with personal space that is, as long as that clump is packed around the target. A queue of objects that only touch each other, with free room left near the target, keeps moving and fills that room first; in a narrow corridor the queue counts as arrived. One touching the clump that has not got any closer for a second (60 frames) has arrived too, so nobody stands pushing and turning back and forth. The ones that have arrived also make the paths of the others go round them (see **Crowd spreading** under Performance), so a crowd wraps around the target instead of piling up on the side it came from |
 | **All objects have a clear path / have reached their destination** | One yes or no for the whole group, e.g. *when all enemies have arrived, open the door*. Does not change which instances are picked |
 | **Path between positions is clear** | The same with positions and a radius you choose |
 | **Position is inside an obstacle** | Checks one position |
@@ -175,7 +175,7 @@ To make them wait where they fled to for a while instead of coming straight back
 **Without the action:** `FleeDirection(Fixed("Civilian"), Fixed("Monster"), 300, 1.2, 32)` gives the same direction straight away, from one object, and `FleeDirectionAt(...)` from a position such as an explosion. Once safe, or at the best spot it can get to, `FleeDirection` gives the object's own direction and `FleeDirectionAt` gives -1 (stop the object then, or it keeps going that way). Your own events then decide when to flee; use a safe distance larger than the distance that starts the fleeing, so objects don't switch back and forth at the edge.
 
 ## Performance (menu: Performance, or the properties)
-The expensive moment is when a target moves into another cell, because the path to it has to be worked out again. These settings make that happen less often or cost less. The defaults change nothing.
+The expensive moment is when a target moves into another cell, because the path to it has to be worked out again. These settings make that happen less often or cost less. Apart from Crowd spreading, the defaults change nothing.
 
 | Setting | What it does |
 |---|---|
@@ -183,6 +183,7 @@ The expensive moment is when a target moves into another cell, because the path 
 | **Update moving target every N frames** (1 = every frame) | How often paths follow a target that is moving. Higher numbers save work, but objects head for where the target was a moment ago. Try 2-5 for fast targets |
 | **Limit path calculations per frame** (0 = no limit) | Spreads path calculations over several frames so the game doesn't stutter. Objects keep using their previous path until the new one is ready. Try 20000 if the game stutters |
 | **Maximum chase distance** (0 = no limit) | Objects farther than this from their target, by path, get no path: `HasPath` is 0 and `Direction` gives their own direction, so they keep going the way they were heading. Paths are only worked out this far, which saves a lot of work on large maps. For games where enemies only react when the target is near |
+| **Crowd spreading** (0 = off, 1 to 10; default 6) | Objects that have reached their target (see **Object has reached its destination**) make the cells they stand on cost more, so the objects still coming take a way round them and the crowd spreads around the target instead of forming a tail. Higher numbers spread the crowd wider. It costs one extra path calculation per target with a crowd, near the target only (a few cells around the crowd), redone at most every 10 frames (or every N frames if "update moving target every N frames" is higher); "Limit path calculations per frame" spreads it over frames and Destination precision groups it like other paths. 0 turns it off and saves that work. Also the action **Set crowd spreading** |
 
 ## Tips
 - **Cell size:** 16 is a good start. Use 8 for tight spaces; larger cells are faster on huge frames.

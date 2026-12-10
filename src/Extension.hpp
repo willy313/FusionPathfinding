@@ -192,6 +192,7 @@ public:
 	void SetDestinationPrecision(int cells);
 	void SetMovingTargetUpdate(int frames);
 	void SetMaxChaseDistance(int pixels);
+	void SetCrowdSpreading(int strength);
 	void MakeObjectsFlee(RunObject* obj, RunObject* threat, int safeDistance, float stretch);
 	void StopObjectsFleeing(RunObject* obj);
 

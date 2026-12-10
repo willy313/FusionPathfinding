@@ -57,8 +57,17 @@ namespace FlowPath
 		std::uint64_t seedsChecked = ~0ull; // Nearest: the tick they were last compared with the destinations' positions
 		std::uint32_t seedsMapVersion = 0; // the map version they were handed over for
 		std::uint32_t sourceBuilds = ~0u; // Flee: the threat field's `builds` this flee field was made from
+		std::uint64_t extraHash = 0;     // Single with extra costs: which extra costs it was last given
+		std::uint64_t extraTick = 0;     //   and when (they are handed over at most every few frames)
 
 		void SetTarget(int cx, int cy) { kind = FieldKind::Single; targetCX = cx; targetCY = cy; hasTarget = true; }
+		// Single: costs added to some cells on top of the map's (cell index, extra cost), e.g. where a crowd stands,
+		// so the paths go round them. The field is rebuilt with them by the next Step().
+		void SetExtraCost(std::vector<std::pair<int, float>> extra)
+		{
+			pendingExtra.swap(extra);
+			extraDirty = true;
+		}
 		// Nearest and Flee: the cells to grow from. The field is rebuilt from them by the next Step().
 		void SetSeeds(std::vector<Seed> seeds)
 		{
@@ -69,7 +78,7 @@ namespace FlowPath
 		bool NeedsBuild(const Map& m) const
 		{
 			if (!hasTarget) return false;
-			if (kind == FieldKind::Single) return !ready || builtMapVersion != m.version;
+			if (kind == FieldKind::Single) return !ready || builtMapVersion != m.version || extraDirty;
 			return seedsDirty; // Nearest and Flee are rebuilt when System hands over new seeds
 		}
 		bool BlockedAt(int idx) const { return (*cost)[idx] == Inf; }
@@ -185,6 +194,8 @@ namespace FlowPath
 
 		std::vector<Seed> pendingSeeds;  // Nearest and Flee: seeds for the next build
 		bool seedsDirty = false;
+		std::vector<std::pair<int, float>> pendingExtra, extraCost; // Single: extra costs for the next build, and in use
+		bool extraDirty = false;
 		std::shared_ptr<const std::vector<float>> buildCost;
 		std::uint32_t buildMapVersion = 0;
 		std::vector<float> final_;   // settled costs (Inf until a cell is reached)
@@ -199,6 +210,15 @@ namespace FlowPath
 			building = true;
 			buildMapVersion = m.version;
 			buildCost = m.CostMap(radius);
+			if (extraDirty) { extraCost.swap(pendingExtra); pendingExtra.clear(); extraDirty = false; }
+			if (!extraCost.empty())
+			{
+				auto withExtra = std::make_shared<std::vector<float>>(*buildCost);
+				for (const auto& e : extraCost)
+					if (e.first >= 0 && (std::size_t)e.first < withExtra->size() && (*withExtra)[(std::size_t)e.first] != Inf)
+						(*withExtra)[(std::size_t)e.first] += e.second;
+				buildCost = withExtra;
+			}
 			const std::vector<float>& c = *buildCost;
 			const std::size_t n = m.CellCount();
 			work.assign(n, Inf);
@@ -332,6 +352,10 @@ namespace FlowPath
 		// Fleeing only: how far the object still is from where it runs to (the flee map's value, in pixels). It keeps
 		// falling while the object gets away; see FleeProgress.
 		float fleeLeft = Inf;
+		// With a crowd round the destination: how far it still is along the way round the crowd (pixels; it keeps
+		// falling while the object gets on, even where the way round is no closer to the destination).
+		float routeLeft = Inf;
+		std::uint32_t routeBuild = 0; // which build of the way round gave routeLeft (its costs change now and then)
 		// A really clear path: it exists and it leads to the destination itself.
 		bool Clear() const { return reachable && !targetBlocked; }
 	};

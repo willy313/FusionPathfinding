@@ -422,15 +422,17 @@ int main()
 			"..............................##...###..",
 			"........................................",
 		};
-		for (int N : { 30, 60, 100 })
-		{
+		struct Result { int arrived = 0, shaking = 0, farSide = 0; float mean = 0.f; double ms = 0.0; };
+		const auto run = [&](int N, float spreading, std::size_t cellsPerFrame) {
 			System s; s.ResizeMap(40, 23, 32.f, 0.f, 0.f);
+			s.crowdCost = spreading; s.cellsPerFrame = cellsPerFrame;
 			for (int y = 0; y < 23; ++y) for (int x = 0; x < 40; ++x) if (level[y][x] == '#') Wall(s.map, x, y, x, y);
 			const float tx = 432.f, ty = 368.f, pr = 10.f, rad = 11.f;
 			std::vector<Vec2> u, prev((std::size_t)N);
 			std::vector<int> flips((std::size_t)N, 0);
 			for (int i = 0; i < N; ++i) u.push_back({ 960.f + (float)(i % 13) * 22.f, 100.f + (float)(i / 13) * 14.f });
 			std::vector<char> reached;
+			const auto t0 = std::chrono::steady_clock::now();
 			for (int step = 0; step < 3000; ++step)
 			{
 				s.Update();
@@ -454,15 +456,30 @@ int main()
 					u[i] = { nx, ny };
 				}
 			}
-			int arrived = 0, shaking = 0;
+			Result r;
+			r.ms = Ms(t0) / 3000.0;
 			for (int i = 0; i < N; ++i)
 			{
-				arrived += reached[(std::size_t)(s.crowd.Find(i + 1) - s.crowd.agents.data())];
-				shaking += flips[(std::size_t)i] > 20;
+				r.arrived += reached[(std::size_t)(s.crowd.Find(i + 1) - s.crowd.agents.data())];
+				r.shaking += flips[(std::size_t)i] > 20;
+				r.farSide += u[i].x < tx;
+				r.mean += s.Query(u[i].x, u[i].y, tx, ty, rad, 99).distance / (float)N;
 			}
-			char msg[160];
-			std::snprintf(msg, sizeof msg, "%d enemies arriving at the player: all settle (%d arrived, %d still turning back and forth)", N, arrived, shaking);
-			CHECK(arrived == N && shaking == 0, msg);
+			return r;
+		};
+		for (int N : { 30, 60, 100 })
+		{
+			const Result on = run(N, 6.f, 0), off = run(N, 0.f, 0), spread = run(N, 6.f, 300);
+			char msg[220];
+			std::snprintf(msg, sizeof msg, "%d enemies arriving at the player: all settle (%d arrived, %d still turning back and forth; without crowd spreading %d and %d)",
+				N, on.arrived, on.shaking, off.arrived, off.shaking);
+			CHECK(on.arrived == N && on.shaking == 0 && off.arrived == N && off.shaking == 0, msg);
+			std::snprintf(msg, sizeof msg, "  and they spread round the player: %d on its far side, %.0f px away on average (without crowd spreading: %d, %.0f px)",
+				on.farSide, on.mean, off.farSide, off.mean);
+			CHECK(on.farSide >= 3 && off.farSide == 0 && on.mean <= off.mean, msg);
+			std::snprintf(msg, sizeof msg, "  with path calculations spread over frames too (%d arrived, %d on the far side)", spread.arrived, spread.farSide);
+			CHECK(spread.arrived == N && spread.shaking == 0 && spread.farSide >= 3, msg);
+			printf("      time per frame for the whole crowd: %.3f ms with crowd spreading, %.3f ms without\n", on.ms, off.ms);
 		}
 	}
 

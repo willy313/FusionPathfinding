@@ -96,6 +96,10 @@ namespace FlowPath
 		int precision = 1;            // destination precision: destinations are grouped into blocks of this many cells
 		int followEvery = 1;          // a moving target is followed to a new cell at most every this many frames
 		float maxChaseDistance = 0.f; // pixels: paths are only worked out this far from the destination (0 = no limit)
+		// Paths round a crowd: objects that have arrived round a destination (see CrowdReached) make their cells cost
+		// this much more on the way there, so the ones still coming go round them and the crowd gathers on all
+		// sides instead of piling up behind. 0 = off.
+		float crowdCost = 6.f;
 
 		// Rounds a radius up to a size class so objects of mixed sizes share fields. Radii larger than the map are
 		// all the same (nothing fits), and a radius that is not a number counts as 0.
@@ -154,19 +158,30 @@ namespace FlowPath
 				const Sample s = Query(a.x, a.y, bx, by, a.pathR, targetId);
 				if (!s.reachable) continue;
 				dist[i] = s.distance;
-				// Whether it still gets closer: at least half a cell in the last settleTicks frames
+				// Whether it still gets closer: at least half a cell in the last settleTicks frames (along the way
+				// round the crowd, if it takes one). When the costs of the way round change, its length jumps without
+				// the object moving: measure afresh from there, but keep the time. If the plain path gets longer, the
+				// destination moved away: start again.
+				const bool route = s.routeLeft < Inf;
+				const float left = route ? s.routeLeft : s.distance;
 				CrowdWait& w = crowdWait[((std::uint64_t)(std::uint32_t)targetId << 32) | (std::uint32_t)a.id];
-				if (w.seen + 1 < tick || s.distance < w.best - 0.5f * map.cellSize || s.distance > w.best + 2.f * map.cellSize)
+				if (w.seen + 1 < tick || s.distance > w.plain + 2.f * map.cellSize || (route == w.route && (!route || s.routeBuild == w.build) && left < w.best - 0.5f * map.cellSize))
 				{
-					w.best = s.distance; w.since = tick;
+					w.since = tick;
+					w.best = left; w.plain = s.distance;
 				}
+				else if (route != w.route || (route && s.routeBuild != w.build))
+					w.best = left;
+				else
+					w.plain = (std::min)(w.plain, s.distance);
+				w.route = route; w.build = s.routeBuild;
 				w.seen = tick;
 				settled[i] = tick - w.since >= settleTicks ? 1 : 0;
 				core[i] = s.distance <= distance ? 1 : 0;
 				smallest = (std::min)(smallest, a.pathR);
 				farthest = (std::max)(farthest, s.distance);
 			}
-			if (smallest == Inf || farthest <= distance) return core; // (nobody can get there, or everybody is)
+			if (smallest == Inf || farthest <= distance) { RecordCrowd(bx, by, targetId, core, dist); return core; } // (nobody can get there, or everybody is)
 			// The room within a path distance: how many cells the smallest of them can stand in, per half cell of
 			// distance (added up, so cells[b] counts the cells up to b half cells away)
 			const float bin = map.cellSize * 0.5f;
@@ -187,10 +202,12 @@ namespace FlowPath
 			}
 			for (std::size_t b = 1; b < cells.size(); ++b) cells[b] += cells[b - 1];
 			const float cellArea = map.cellSize * map.cellSize;
-			return crowd.ReachedByPackedClump(core, dist, [&](float d) {
+			std::vector<char> reached = crowd.ReachedByPackedClump(core, dist, [&](float d) {
 				const float b = d / bin;
 				return b >= 0.f ? (float)cells[(std::size_t)(std::min)(b, (float)(cells.size() - 1))] * cellArea : 0.f;
 			}, &settled);
+			RecordCrowd(bx, by, targetId, reached, dist);
+			return reached;
 		}
 
 		// Which way from A to the nearest of several destinations (by path) for an object of the given radius.
@@ -296,6 +313,8 @@ namespace FlowPath
 			++tick;
 			for (auto it = crowdWait.begin(); it != crowdWait.end();)
 				it = (it->second.seen + 2 < tick) ? crowdWait.erase(it) : std::next(it);
+			for (auto it = crowdRoutes.begin(); it != crowdRoutes.end();)
+				it = (it->second.tick + 2 < tick) ? crowdRoutes.erase(it) : std::next(it);
 			map.Refresh();
 			for (auto it = fields.begin(); it != fields.end();)
 				it = (tick - it->second.lastUsed > idleTicks) ? fields.erase(it) : std::next(it);
@@ -333,7 +352,7 @@ namespace FlowPath
 		// is calculated over several frames
 		std::unordered_map<FieldKey, FieldKey, FieldKeyHash> lastReady;
 		// Per (destination, crowd object): its best path distance lately (see CrowdReached)
-		struct CrowdWait { float best = Inf; std::uint64_t since = 0, seen = 0; };
+		struct CrowdWait { float best = Inf, plain = Inf; std::uint64_t since = 0, seen = 0; std::uint32_t build = 0; bool route = false; };
 		std::unordered_map<std::uint64_t, CrowdWait> crowdWait;
 		FieldKey lastRecorded;
 		Field* lastField = nullptr;            // the field Get() returned last (forgotten whenever a field is)
@@ -467,11 +486,98 @@ namespace FlowPath
 			int cls; float snapped;
 			SizeClass(radiusPx, cls, snapped);
 			const FieldKey key = SingleKey(bx, by, cls, targetId);
-			Field& f = Get(key, snapped);
+			// With a crowd round the destination, the way there goes round it (only the direction: distances, and
+			// whether it has arrived, stay those of the plain path)
+			Sample around;
+			Field* crowdField = nullptr;
+			if (crowdCost > 0.f)
+			{
+				const auto r = crowdRoutes.find(RouteKey(bx, by, targetId));
+				if (r != crowdRoutes.end() && tick - r->second.tick <= 1 && !r->second.cells.empty())
+				{
+					FieldKey ck = key;
+					ck.extra = 1;
+					ck.range = key.range > 0 ? (std::min)(key.range, r->second.rangeCells) : r->second.rangeCells;
+					Field& cf = Get(ck, snapped);
+					// New costs at most every few frames: each one means working the path out again
+					if (cf.extraHash != r->second.hash && (cf.extraTick == 0 || tick - cf.extraTick >= CrowdEvery()))
+					{
+						cf.SetExtraCost(r->second.cells);
+						cf.extraHash = r->second.hash; cf.extraTick = tick;
+					}
+					Build(cf);
+					crowdField = &cf;
+					if (const Field* const use = Ready(ck, cf))
+					{
+						around = SampleField(map, *use, ax, ay, AimAt(*use, bx, by, use->startCX, use->startCY), Approach());
+						around.routeBuild = use->builds;
+					}
+				}
+			}
+			Field& f = Get(key, snapped, crowdField);
 			Build(f);
 			const Field* const use = Ready(key, f);
 			if (!use) return Sample();
-			return SampleField(map, *use, ax, ay, AimAt(*use, bx, by, use->startCX, use->startCY), Approach());
+			Sample s = SampleField(map, *use, ax, ay, AimAt(*use, bx, by, use->startCX, use->startCY), Approach());
+			if (around.reachable && s.reachable && !s.atTarget && (around.vec.x != 0.f || around.vec.y != 0.f))
+			{
+				s.vec = around.vec;
+				s.routeLeft = around.distance;
+				s.routeBuild = around.routeBuild;
+			}
+			return s;
+		}
+
+		// ---- Paths round a crowd ----
+		// Per destination: the cells where the crowd that has arrived stands (cell index, extra cost), recorded by
+		// CrowdReached every frame it is asked.
+		struct CrowdRoute { std::vector<std::pair<int, float>> cells; std::uint64_t hash = 0, tick = 0; int rangeCells = 0; };
+		std::unordered_map<std::int64_t, CrowdRoute> crowdRoutes;
+		std::int64_t RouteKey(float bx, float by, int targetId) const
+		{
+			if (targetId != NoTarget) return targetId;
+			return -2 - (std::int64_t)map.Index(ClampX(map.CellX(SafeCoordinate(bx))), ClampY(map.CellY(SafeCoordinate(by))));
+		}
+		// The crowd's costs change at most this often (frames): never more often than moving targets are followed
+		std::uint64_t CrowdEvery() const { return (std::uint64_t)(std::max)(10, followEvery); }
+		void RecordCrowd(float bx, float by, int targetId, const std::vector<char>& reached, const std::vector<float>& dist)
+		{
+			if (crowdCost <= 0.f) return;
+			std::unordered_map<int, float> add;
+			float farthest = 0.f;
+			for (std::size_t i = 0; i < reached.size() && i < crowd.agents.size(); ++i)
+			{
+				if (!reached[i]) continue;
+				const Agent& a = crowd.agents[i];
+				if (i < dist.size() && dist[i] < Inf) farthest = (std::max)(farthest, dist[i]);
+				// the cells its personal space covers (at least the one it stands in)
+				const float r = (std::max)(a.r, a.pathR);
+				const int cx0 = ClampX(map.CellX(a.x - r)), cx1 = ClampX(map.CellX(a.x + r));
+				const int cy0 = ClampY(map.CellY(a.y - r)), cy1 = ClampY(map.CellY(a.y + r));
+				const int own = map.Index(ClampX(map.CellX(a.x)), ClampY(map.CellY(a.y)));
+				for (int cy = cy0; cy <= cy1; ++cy)
+					for (int cx = cx0; cx <= cx1; ++cx)
+					{
+						const float dx = map.CenterX(cx) - a.x, dy = map.CenterY(cy) - a.y;
+						const int idx = map.Index(cx, cy);
+						if (idx != own && dx * dx + dy * dy > r * r) continue;
+						float& v = add[idx];
+						v = (std::min)(v + crowdCost, 2.f * crowdCost); // (crowded cells: a little more, not without limit)
+					}
+			}
+			CrowdRoute& route = crowdRoutes[RouteKey(bx, by, targetId)];
+			route.cells.assign(add.begin(), add.end());
+			std::sort(route.cells.begin(), route.cells.end());
+			std::uint64_t h = 1469598103934665603ull;
+			for (const auto& c : route.cells)
+			{
+				h ^= (std::uint64_t)(std::uint32_t)c.first; h *= 1099511628211ull;
+				h ^= (std::uint64_t)(std::uint32_t)(c.second * 4.f); h *= 1099511628211ull;
+			}
+			route.hash = h == 0 ? 1 : h;
+			route.tick = tick;
+			// The way round only matters near the crowd: beyond a few cells past it, the plain path is used
+			route.rangeCells = (int)(std::min)(farthest / map.cellSize + 8.f, 1.0e7f);
 		}
 
 		// Where to aim for a destination at (x, y): the exact position when its cell is usable in this field,

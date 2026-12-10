@@ -442,6 +442,18 @@ void Extension::SetMaxChaseDistance(int pixels)
 	FP_CATCH_VOID("SetMaxChaseDistance")
 }
 
+// Crowd spreading (0 = off, 1 to 10): how much objects arriving at a crowd round their target go round it to the
+// free side (see System::crowdCost). Off saves the extra path calculation per target with a crowd.
+void Extension::SetCrowdSpreading(int strength)
+{
+	FlowLog::Mark(FlowLog::C_SetCrowdSpread, strength);
+	FP_TRY
+	if (strength < 0 || strength > 10)
+		FlowLog::Warn("CrowdSpreading", "Crowd spreading: %d is outside 0..10, it is limited to that range", strength);
+	sys.crowdCost = (float)(std::min)((std::max)(strength, 0), 10);
+	FP_CATCH_VOID("SetCrowdSpreading")
+}
+
 // Makes the picked instances flee from the picked instances of the threat object (all of them if the event picked
 // none, see FleeingDirection in Expressions.cpp). Doing it again while they flee updates the settings and adds threats
 // they did not know yet. They stop by themselves once safe.

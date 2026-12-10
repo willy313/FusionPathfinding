@@ -55,6 +55,7 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 	LinkAction(28, SetMaxChaseDistance);
 	LinkAction(29, MakeObjectsFlee);
 	LinkAction(30, StopObjectsFleeing);
+	LinkAction(31, SetCrowdSpreading);
 
 	LinkCondition(0, PositionIsObstacle);
 	LinkCondition(1, PathBetweenObjectsIsClear);
@@ -100,6 +101,7 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 	sys.precision = (std::min)((std::max)((int)edPtr->Props.GetPropertyNum("Destination precision (cells, 1 = exact)"sv), 1), 64);
 	sys.followEvery = (std::min)((std::max)((int)edPtr->Props.GetPropertyNum("Update moving targets every N frames"sv), 1), 600);
 	sys.maxChaseDistance = (std::max)(0.f, edPtr->Props.GetPropertyNum("Maximum chase distance (pixels, 0 = no limit)"sv));
+	sys.crowdCost = (std::min)((std::max)(edPtr->Props.GetPropertyNum("Crowd spreading (0 = off, 1 to 10)"sv), 0.f), 10.f);
 	readBackdropsOnStart = edPtr->Props.IsPropChecked("Add backdrops as obstacles on start"sv);
 	debugShowMap = edPtr->Props.IsPropChecked("Debug: show the map on screen"sv);
 

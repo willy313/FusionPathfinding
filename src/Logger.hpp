@@ -35,7 +35,7 @@ namespace FlowLog
 		C_Direction, C_DirectionAt, C_PathDistance, C_PathDistanceAt, C_HasPath, C_HasPathAt, C_IsObstacle, C_MapInfo, C_Text, C_HasReached,
 		C_SetDestinationPrecision, C_SetFollowEvery, C_SetChaseDistance, C_CondLineOfSight,
 		C_DirectionToNearest, C_DistanceToNearest, C_NearestTarget, C_FleeDirection, C_FleeDirectionAt,
-		C_MakeFlee, C_StopFlee, C_CondCanSee, C_CondFleeing, C_FleeingDirection, C_CondFleeReached,
+		C_MakeFlee, C_StopFlee, C_CondCanSee, C_CondFleeing, C_FleeingDirection, C_CondFleeReached, C_SetCrowdSpread,
 		C_Handle, C_RefreshAgents, C_Construct, C_Destruct,
 		C_Count
 	};
@@ -49,7 +49,7 @@ namespace FlowLog
 		"Expression Direction", "Expression DirectionAt", "Expression PathDistance", "Expression PathDistanceAt", "Expression HasPath", "Expression HasPathAt", "Expression IsObstacle", "Expression map information", "Expression text", "Expression HasReached",
 		"Action SetDestinationPrecision", "Action SetMovingTargetUpdate", "Action SetMaxChaseDistance", "Condition LineOfSight",
 		"Expression DirectionToNearest", "Expression DistanceToNearest", "Expression NearestTarget", "Expression FleeDirection", "Expression FleeDirectionAt",
-		"Action MakeObjectsFlee", "Action StopObjectsFleeing", "Condition ObjectCanSeeObject", "Condition ObjectIsFleeing", "Expression FleeingDirection", "Condition ObjectReachedFleeDestination",
+		"Action MakeObjectsFlee", "Action StopObjectsFleeing", "Condition ObjectCanSeeObject", "Condition ObjectIsFleeing", "Expression FleeingDirection", "Condition ObjectReachedFleeDestination", "Action SetCrowdSpreading",
 		"Handle (per-frame update)", "RefreshAgents", "Extension created", "Extension destroyed"
 	};
 
