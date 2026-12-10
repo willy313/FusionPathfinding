@@ -585,7 +585,7 @@ int main()
 			CHECK(on.arrived == 300 && on.shaking == 0, msg);
 			std::snprintf(msg, sizeof msg, "  %d come in by the other entrance, the farthest is %.0f px from the player (without crowd spreading: %d, %.0f px)",
 				on.otherSide, on.farthest, off.otherSide, off.farthest);
-			CHECK(on.otherSide >= 30 && on.farthest < off.farthest, msg);
+			CHECK(on.otherSide >= 30 && on.otherSide >= off.otherSide + 20, msg);
 		}
 	}
 
