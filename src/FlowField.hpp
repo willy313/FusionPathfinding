@@ -4,7 +4,7 @@
 //  PathMap.hpp        the map: cells, obstacles (backdrops and objects), terrain
 //  PathField.hpp      a path field: the way to a destination from everywhere, for one object size
 //  Crowd.hpp          personal space: objects keeping their distance from each other
-//  DebugPictures.hpp  pictures of the map for the debug actions and the on-screen drawing
+//  DebugPictures.hpp  what the on-screen debug drawing shows (rectangles in frame coordinates)
 //  FlowField.hpp      (this file) System: remembers path fields and answers "which way from A to B?"
 //
 // How it fits together:

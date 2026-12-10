@@ -119,20 +119,19 @@ namespace FlowPath
 				fin[i] = top.d;
 				++settled;
 				const int cx = i % W, cy = i / W;
-				for (int k = 0; k < 4; ++k) // the four neighbours
+				for (int k = 0; k < 4; ++k) // the four neighbours (ni), at (nx, ny)
 				{
-					int ni;
+					int ni, nx = cx, ny = cy;
 					switch (k)
 					{
-					case 0: if (cx + 1 >= W) continue; ni = i + 1; break;
-					case 1: if (cx == 0) continue; ni = i - 1; break;
-					case 2: if (cy + 1 >= H) continue; ni = i + W; break;
-					default: if (cy == 0) continue; ni = i - W; break;
+					case 0: if (cx + 1 >= W) continue; ni = i + 1; ++nx; break;
+					case 1: if (cx == 0) continue; ni = i - 1; --nx; break;
+					case 2: if (cy + 1 >= H) continue; ni = i + W; ++ny; break;
+					default: if (cy == 0) continue; ni = i - W; --ny; break;
 					}
 					const float s = c[ni];
 					if (s == Inf || fin[ni] != Inf) continue; // blocked, or already settled
 					// First-order upwind solution of |grad T| = s from the settled neighbours on each axis
-					const int nx = ni % W, ny = ni / W;
 					float ax = Inf, ay = Inf;
 					int bx = -1, by = -1; // the neighbours that gave ax and ay
 					if (nx > 0) { ax = fin[ni - 1]; bx = ni - 1; }
@@ -190,21 +189,26 @@ namespace FlowPath
 				width = (std::max)(0.02f, span / 262144.f);
 				ringSize = (std::size_t)std::ceil(span / width) + 3;
 				buckets.assign(ringSize, std::vector<Node>());
-				current = 0; size = 0;
+				current = 0; slot = 0; size = 0;
 			}
 			std::size_t Size() const { return size; }
 			void Push(const Node& n)
 			{
 				std::size_t b = (std::size_t)(n.d / width);
-				if (size == 0) current = b;   // nothing waiting: start the window here
-				else if (b < current) b = current; // never behind the bucket being emptied
-				buckets[b % ringSize].push_back(n);
+				if (size == 0) { current = b; slot = b % ringSize; } // nothing waiting: start the window here
+				else if (b < current) b = current;                  // never behind the bucket being emptied
+				// Its place in the ring: within one ring of the current bucket (the ring is made that big), so no
+				// division is needed
+				if (b - current >= ringSize) b = current + ringSize - 1; // (never happens; keeps it inside the ring)
+				std::size_t at = slot + (b - current);
+				if (at >= ringSize) at -= ringSize;
+				buckets[at].push_back(n);
 				++size;
 			}
 			Node Pop()
 			{
-				while (buckets[current % ringSize].empty()) ++current;
-				std::vector<Node>& b = buckets[current % ringSize];
+				while (buckets[slot].empty()) { ++current; if (++slot == ringSize) slot = 0; }
+				std::vector<Node>& b = buckets[slot];
 				const Node n = b.back(); b.pop_back();
 				--size;
 				return n;
@@ -213,6 +217,7 @@ namespace FlowPath
 			std::vector<std::vector<Node>> buckets;
 			float width = 0.02f;
 			std::size_t ringSize = 1, current = 0, size = 0;
+			std::size_t slot = 0; // current % ringSize
 		};
 
 		std::vector<Seed> pendingSeeds;  // Nearest and Flee: seeds for the next build
