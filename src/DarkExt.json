@@ -53,23 +53,23 @@
 				]
 			],
 			[
-				"Areas to avoid",
+				"Terrain",
 				[
-					8,
-					"Add objects as areas to avoid"
+					33,
+					"Add objects as terrain"
 				],
 				[
-					9,
-					"Add position as an area to avoid"
+					34,
+					"Add area as terrain"
 				],
 				"Separator",
 				[
-					10,
-					"Remove objects from areas to avoid"
+					35,
+					"Remove objects from terrain"
 				],
 				[
-					11,
-					"Remove all areas to avoid"
+					36,
+					"Remove all terrain"
 				]
 			],
 			[
@@ -181,6 +181,17 @@
 				]
 			],
 			[
+				"Terrain",
+				[
+					12,
+					"Object is over terrain"
+				],
+				[
+					13,
+					"Object is over any terrain"
+				]
+			],
+			[
 				"Pathfinder",
 				[
 					6,
@@ -254,6 +265,17 @@
 				[
 					10,
 					"Number of cells covered by obstacles"
+				]
+			],
+			[
+				"Terrain",
+				[
+					22,
+					"Terrain name at position"
+				],
+				[
+					23,
+					"Terrain cost multiplier at position"
 				]
 			],
 			[
@@ -458,7 +480,7 @@
 				]
 			},
 			{
-				"Title": "Add %0 as areas to avoid, padding %1 px",
+				"Title": "Add %0 as areas to avoid, padding %1 px (removed action, does nothing)",
 				"Parameters": [
 					[
 						"Object",
@@ -471,7 +493,7 @@
 				]
 			},
 			{
-				"Title": "Add position (%0, %1) as an area to avoid, radius %2 px",
+				"Title": "Add position (%0, %1) as an area to avoid, radius %2 px (removed action, does nothing)",
 				"Parameters": [
 					[
 						"Integer",
@@ -488,7 +510,7 @@
 				]
 			},
 			{
-				"Title": "Remove %0 from the areas to avoid",
+				"Title": "Remove %0 from the terrain (old action)",
 				"Parameters": [
 					[
 						"Object",
@@ -497,7 +519,7 @@
 				]
 			},
 			{
-				"Title": "Remove all areas to avoid"
+				"Title": "Remove all terrain (old action)"
 			},
 			{
 				"Title": "Give all %0 personal space, radius %1 to %2 px (0 = automatic)",
@@ -713,6 +735,64 @@
 						"1 = show, 0 = hide"
 					]
 				]
+			},
+			{
+				"Title": "Add %0 as terrain %1, cost multiplier %2",
+				"Parameters": [
+					[
+						"Object",
+						"Objects that are terrain (add again after they move)"
+					],
+					[
+						"Text",
+						"Terrain name, e.g. Swamp"
+					],
+					[
+						"Float",
+						"Cost multiplier (1 = normal, 2 = twice as slow, 0.5 = twice as fast)"
+					]
+				]
+			},
+			{
+				"Title": "Add area (%0, %1), %2 x %3 px as terrain %4, cost multiplier %5",
+				"Parameters": [
+					[
+						"Integer",
+						"X of the top left corner"
+					],
+					[
+						"Integer",
+						"Y of the top left corner"
+					],
+					[
+						"Integer",
+						"Width in pixels"
+					],
+					[
+						"Integer",
+						"Height in pixels"
+					],
+					[
+						"Text",
+						"Terrain name, e.g. Road"
+					],
+					[
+						"Float",
+						"Cost multiplier (1 = normal, 2 = twice as slow, 0.5 = twice as fast)"
+					]
+				]
+			},
+			{
+				"Title": "Remove %0 from the terrain",
+				"Parameters": [
+					[
+						"Object",
+						"Objects that should no longer be terrain"
+					]
+				]
+			},
+			{
+				"Title": "Remove all terrain"
 			}
 		],
 		"Conditions": [
@@ -909,6 +989,30 @@
 					[
 						"Object",
 						"Objects that may have finished fleeing"
+					]
+				]
+			},
+			{
+				"Title": "%o : %0 is over terrain %1",
+				"Triggered": false,
+				"Parameters": [
+					[
+						"Object",
+						"Objects to check (their hotspot)"
+					],
+					[
+						"Text",
+						"Terrain name (upper or lower case does not matter)"
+					]
+				]
+			},
+			{
+				"Title": "%o : %0 is over any terrain",
+				"Triggered": false,
+				"Parameters": [
+					[
+						"Object",
+						"Objects to check (their hotspot)"
 					]
 				]
 			}
@@ -1229,6 +1333,34 @@
 						"Directions (4, 8, 16, 32 or 360)"
 					]
 				]
+			},
+			{
+				"Title": "TerrainAt$(",
+				"Returns": "Text",
+				"Parameters": [
+					[
+						"Float",
+						"X position"
+					],
+					[
+						"Float",
+						"Y position"
+					]
+				]
+			},
+			{
+				"Title": "TerrainCostAt(",
+				"Returns": "Float",
+				"Parameters": [
+					[
+						"Float",
+						"X position"
+					],
+					[
+						"Float",
+						"Y position"
+					]
+				]
 			}
 		],
 		"Properties": [
@@ -1329,7 +1461,7 @@
 			},
 			{
 				"Title": "Debug: show the map on screen",
-				"Info": "Tick to draw the map over the game while it runs: obstacles in red, areas to avoid in blue, and the cell lines. The Show map on screen action turns it on and off at any time. Objects in front of this object can cover the drawing.",
+				"Info": "Tick to draw the map over the game while it runs: obstacles in red, slow terrain in blue, fast terrain in green, and the cell lines. The Show map on screen action turns it on and off at any time. Objects in front of this object can cover the drawing.",
 				"Type": "Checkbox",
 				"DefaultState": false
 			},

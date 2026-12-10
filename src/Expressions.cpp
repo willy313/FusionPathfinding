@@ -413,6 +413,31 @@ int Extension::IsObstacle(float x, float y)
 	FP_CATCH("IsObstacle", 0)
 }
 
+// The name of the terrain at a position ("" where there is none, or outside the map).
+const TCHAR* Extension::TerrainAt(float x, float y)
+{
+	FlowLog::Mark(FlowLog::C_TerrainAt, (int)x, (int)y);
+	std::string name;
+	FP_TRY
+	sys.map.Refresh();
+	const int cx = sys.map.CellX(x), cy = sys.map.CellY(y);
+	if (sys.map.InBounds(cx, cy))
+		name = sys.map.TerrainName(sys.map.TerrainTypeFor(sys.map.Index(cx, cy)));
+	FP_CATCH("TerrainAt", Runtime.CopyString(_T("")))
+	return Runtime.CopyString(DarkEdif::UTF8ToTString(name).c_str());
+}
+
+// The terrain's cost multiplier at a position (1 where there is none, or outside the map).
+float Extension::TerrainCostAt(float x, float y)
+{
+	FlowLog::Mark(FlowLog::C_TerrainCostAt, (int)x, (int)y);
+	FP_TRY
+	sys.map.Refresh();
+	const int cx = sys.map.CellX(x), cy = sys.map.CellY(y);
+	return sys.map.InBounds(cx, cy) ? sys.map.TerrainCostFor(sys.map.Index(cx, cy)) : 1.f;
+	FP_CATCH("TerrainCostAt", 1.f)
+}
+
 int Extension::MapWidth() { return sys.map.width; }
 int Extension::MapHeight() { return sys.map.height; }
 int Extension::CellSize() { return (int)sys.map.cellSize; }
@@ -457,13 +482,13 @@ const TCHAR* Extension::Diagnostics()
 	const std::string& logPath = FlowLog::Logger::Get().Path();
 	char line[1600];
 	std::snprintf(line, sizeof line,
-		"Map: %d x %d cells of %.0f px, %d cells hold obstacles, %d objects added as obstacles, %d areas to avoid\r\n"
+		"Map: %d x %d cells of %.0f px, %d cells hold obstacles, %d objects added as obstacles, %d terrain areas\r\n"
 		"Backdrops: %s\r\n"
 		"Pathfinders: size %d%%, %d object types with personal space, %d remembered destinations, %d objects fleeing\r\n"
 		"Performance: destination precision %d, moving targets followed every %d frames, chase distance %s, %s, crowd spreading %.0f\r\n"
 		"Debug drawing: map %s, %d object types shown%s, drawing with: %s\r\n"
 		"Log file: %s\r\n----\r\n",
-		sys.map.width, sys.map.height, sys.map.cellSize, ObstacleCells(), (int)objectObstacles.size(), (int)sys.map.areas.size(),
+		sys.map.width, sys.map.height, sys.map.cellSize, ObstacleCells(), (int)objectObstacles.size(), (int)sys.map.terrain.size(),
 		backdrops,
 		sizePercent, (int)avoidGroups.size(), (int)sys.fields.size(), (int)fleeing.size(),
 		sys.precision, sys.followEvery, chase, cells, sys.crowdCost,

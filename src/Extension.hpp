@@ -122,9 +122,9 @@ public:
 	void FrameSizeInCells(int cellSize, int& width, int& height) const;
 	void ApplyObjectObstacles(bool add);
 	void ForgetObjectObstacle(int fixedValue);
-	void ForgetDestroyedObjects();      // objects destroyed while they were obstacles or areas to avoid
+	void ForgetDestroyedObjects();      // objects destroyed while they were obstacles or terrain
 	void ReadBackdrops(int fusionLayer, const FlowPath::CellRect& area, bool clearFirst);
-	void ApplyObjectAreas(bool add, int padding);
+	void ApplyObjectTerrain(bool add, const std::string& name, float multiplier);
 	void RefreshAgents();               // collects the objects with personal space at their current positions
 	void WatchForCrashes();             // installs the crash handlers once a log file is set
 	// object -> hotspot position, pathfinding radius and (optionally) its current direction 0-31 (-1 if unknown)
@@ -199,6 +199,10 @@ public:
 	void SetCrowdSpreading(int strength);
 	void MakeObjectsFlee(RunObject* obj, RunObject* threat, int safeDistance, float stretch);
 	void StopObjectsFleeing(RunObject* obj);
+	void AddObjectsAsTerrain(RunObject* obj, const TCHAR* name, float multiplier);
+	void AddAreaAsTerrain(int x, int y, int width, int height, const TCHAR* name, float multiplier);
+	void RemoveObjectsFromTerrain(RunObject* obj);
+	void RemoveAllTerrain();
 
 	// Conditions
 	bool PositionIsObstacle(int x, int y);
@@ -213,6 +217,8 @@ public:
 	bool ObjectCanSeeObject(int objectListA, int objectListB, int distance);
 	bool ObjectIsFleeing(int objectList);
 	bool ObjectReachedFleeDestination(int objectList);
+	bool ObjectIsOverTerrain(int objectList, const TCHAR* name);
+	bool ObjectIsOverAnyTerrain(int objectList);
 
 	// Expressions
 	float Direction(int fixedA, int fixedB, int directions);
@@ -237,6 +243,8 @@ public:
 	float FleeDirection(int fixedA, int fixedThreat, int safeDistance, float stretch, int directions);
 	float FleeDirectionAt(float x, float y, float threatX, float threatY, float radius, int safeDistance, float stretch, int directions);
 	float FleeingDirection(int fixedA, int directions);
+	const TCHAR* TerrainAt(float x, float y);
+	float TerrainCostAt(float x, float y);
 
 	// Runs every tick of Fusion's runtime, can be toggled off and back on
 	REFLAG Handle();

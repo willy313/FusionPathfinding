@@ -1,5 +1,5 @@
 #pragma once
-// The map: the frame cut into square cells, and which cells hold obstacles or areas to avoid.
+// The map: the frame cut into square cells, which cells hold obstacles, and what terrain each cell is.
 // Plain C++ without Fusion, so it can be tested on its own (see test/).
 //
 // Obstacles come from two sources that are combined:
@@ -8,8 +8,9 @@
 // From the obstacles the map keeps, once per change, the distance from each cell to the nearest obstacle, which
 // tells for any object size whether it fits in a cell and whether it is uncomfortably close to a wall.
 //
-// Areas to avoid are soft obstacles: cells inside (or near) them cost extra to cross, so paths go around them when
-// that is cheap and through them when it is the only way.
+// Terrain makes cells cheaper or dearer to cross: a cost multiplier (1 = normal, 2 = twice as slow, 0.5 = twice as
+// fast) and a name. Paths go round slow terrain when that is quicker and cross it when it is the only way, and take
+// fast terrain when the detour pays. Where terrain areas overlap, the one added last wins.
 //
 // Every real change bumps `version`; paths calculated for an older version are recalculated when next asked for.
 // Changes that leave the map as it was (an object added again on the same spot, a refresh that finds the same
@@ -23,6 +24,8 @@
 #include <cstddef>
 #include <algorithm>
 #include <limits>
+#include <string>
+#include <cctype>
 
 namespace FlowPath
 {
@@ -56,11 +59,14 @@ namespace FlowPath
 		long long Count() const { return Valid() ? (long long)(cx1 - cx0 + 1) * (cy1 - cy0 + 1) : 0; }
 	};
 
-	// An area to avoid: paths prefer to stay `padding` pixels away from this rectangle (a point has x0 == x1, y0 == y1).
-	struct AvoidArea
+	// A terrain area: the cells whose centres are inside the frame rectangle [x0,x1) x [y0,y1) (at least the cell its
+	// middle is in) cost `multiplier` times as much to cross, and are terrain number `type` (see Map::TerrainType).
+	struct TerrainArea
 	{
-		float x0 = 0.f, y0 = 0.f, x1 = 0.f, y1 = 0.f, padding = 0.f;
-		bool operator==(const AvoidArea& o) const { return x0 == o.x0 && y0 == o.y0 && x1 == o.x1 && y1 == o.y1 && padding == o.padding; }
+		float x0 = 0.f, y0 = 0.f, x1 = 0.f, y1 = 0.f;
+		float multiplier = 1.f;
+		int type = 0;
+		bool SameAs(const TerrainArea& o) const { return x0 == o.x0 && y0 == o.y0 && x1 == o.x1 && y1 == o.y1 && multiplier == o.multiplier && type == o.type; }
 	};
 
 	class Map
@@ -71,7 +77,7 @@ namespace FlowPath
 		static constexpr int MaxSide = 65535;
 		static constexpr long long MaxCells = 16LL << 20;
 		static constexpr float WallCost = 6.f;  // extra cost multiplier at the edge of a mover's body near walls
-		static constexpr float AvoidCost = 8.f; // extra cost multiplier in the middle of an area to avoid
+		static constexpr float MinTerrain = 0.1f, MaxTerrain = 100.f; // the terrain multipliers allowed
 
 		int width = 0, height = 0;
 		float cellSize = 16.f;
@@ -80,9 +86,12 @@ namespace FlowPath
 		std::vector<std::uint8_t> backdrop;     // cells holding a backdrop obstacle
 		std::vector<std::uint8_t> obstacle;     // cells holding any obstacle (a backdrop or an object)
 		std::vector<float> wallDistance;        // pixels from a cell's centre to the nearest obstacle (0 inside one, Inf if there are none)
-		std::unordered_map<int, AvoidArea> areas; // areas to avoid, by key (an object's Fixed value, or a negative key for positions)
-		std::vector<float> areaCost;            // extra cost per cell from the areas to avoid (empty when there are none)
-		std::uint32_t version = 0;              // bumped whenever obstacles or areas to avoid really change
+		// Terrain areas, by key (an object's Fixed value, or a negative key for an area given by position), with the
+		// order they were added in (the last one added wins where they overlap)
+		std::unordered_map<int, std::pair<TerrainArea, std::uint64_t>> terrain;
+		std::vector<float> terrainCost;         // cost multiplier per cell (empty when there is no terrain)
+		std::vector<std::uint16_t> terrainType; // terrain number per cell (0 = none; empty when there is no terrain)
+		std::uint32_t version = 0;              // bumped whenever obstacles or terrain really change
 
 		// Resizes the map and removes everything on it. Sizes are kept within the limits above (see Resized()).
 		void Resize(int w, int h, float cell, float ox, float oy)
@@ -98,9 +107,10 @@ namespace FlowPath
 			backdrop.assign(n, 0);
 			obstacle.assign(n, 0);
 			wallDistance.assign(n, Inf);
-			areas.clear();
-			areaCost.clear();
-			obstaclesChanged = areasChanged = false;
+			terrain.clear();
+			terrainCost.clear();
+			terrainType.clear();
+			obstaclesChanged = terrainChanged = false;
 			costCache.clear();
 			++version;
 		}
@@ -129,10 +139,11 @@ namespace FlowPath
 			const float t = 1.f - (e - radius) / radius;
 			return WallCost * t * t;
 		}
-		// Extra cost from the areas to avoid.
-		float AreaExtraFor(int idx) const { return areaCost.empty() ? 0.f : areaCost[idx]; }
-		// Cost of crossing a cell (1 = normal) for a mover of this radius: near walls plus areas to avoid.
-		float CostFor(int idx, float radius) const { return 1.f + WallExtraFor(idx, radius) + AreaExtraFor(idx); }
+		// The terrain's cost multiplier (1 = no terrain) and number (0 = none) of a cell.
+		float TerrainCostFor(int idx) const { return terrainCost.empty() ? 1.f : terrainCost[idx]; }
+		int TerrainTypeFor(int idx) const { return terrainType.empty() ? 0 : terrainType[idx]; }
+		// Cost of crossing a cell (1 = normal) for a mover of this radius: near walls, times the terrain's multiplier.
+		float CostFor(int idx, float radius) const { return (1.f + WallExtraFor(idx, radius)) * TerrainCostFor(idx); }
 
 		// The cost of every cell for a mover of this radius (Inf = it cannot go there). Shared by all paths for that
 		// size; made on first use after each change.
@@ -206,39 +217,85 @@ namespace FlowPath
 			obstaclesChanged = true;
 		}
 
-		// ---- Areas to avoid. Setting the same key again moves the area ----
-		void SetArea(int key, const AvoidArea& a)
+		// ---- Terrain ----
+		// The number of a terrain name, made on first use (names are matched ignoring upper and lower case). 0 is "no
+		// terrain"; any name, even an empty one, gets a number from 1 up.
+		int TerrainType(const std::string& name)
 		{
-			const auto it = areas.find(key);
-			if (it != areas.end() && it->second == a) return; // unchanged
-			areas[key] = a;
-			areasChanged = true;
+			const int found = FindTerrainType(name);
+			if (found) return found;
+			if (terrainNames.size() >= 65535) return (int)terrainNames.size(); // (more names than anyone uses: shares the last)
+			terrainNames.push_back(name);
+			return (int)terrainNames.size();
 		}
-		void RemoveArea(int key) { if (areas.erase(key)) areasChanged = true; }
-		int AddPointArea(float x, float y, float padding)
+		// The number of a terrain name, 0 if no terrain has been given that name.
+		int FindTerrainType(const std::string& name) const
 		{
-			const int key = nextPointKey--;
-			AvoidArea a; a.x0 = a.x1 = x; a.y0 = a.y1 = y; a.padding = padding;
-			SetArea(key, a);
+			for (std::size_t i = 0; i < terrainNames.size(); ++i)
+				if (SameName(terrainNames[i], name)) return (int)i + 1;
+			return 0;
+		}
+		// The name of a terrain number ("" for 0, or a number never given out).
+		const std::string& TerrainName(int type) const
+		{
+			static const std::string none;
+			return type >= 1 && (std::size_t)type <= terrainNames.size() ? terrainNames[(std::size_t)type - 1] : none;
+		}
+		// Adds terrain, or moves and changes the area with this key (it then counts as added last). The multiplier is
+		// kept within MinTerrain..MaxTerrain (not a number: 1).
+		void SetTerrain(int key, TerrainArea a)
+		{
+			a.multiplier = std::isfinite(a.multiplier) ? (std::min)((std::max)(a.multiplier, MinTerrain), MaxTerrain) : (std::isnan(a.multiplier) ? 1.f : MaxTerrain);
+			const auto it = terrain.find(key);
+			if (it != terrain.end() && it->second.first.SameAs(a)) return; // unchanged
+			terrain[key] = { a, ++terrainOrder };
+			terrainChanged = true;
+		}
+		// Terrain given by position: adding the same rectangle again changes that area instead of adding another one
+		// (so it can be done every frame). Returns its key.
+		int AddTerrainArea(const TerrainArea& a)
+		{
+			for (const auto& kv : terrain)
+				if (kv.first < 0 && kv.second.first.x0 == a.x0 && kv.second.first.y0 == a.y0 && kv.second.first.x1 == a.x1 && kv.second.first.y1 == a.y1)
+				{
+					SetTerrain(kv.first, a);
+					return kv.first;
+				}
+			const int key = nextAreaKey--;
+			SetTerrain(key, a);
 			return key;
 		}
-		void ClearAreas() { if (!areas.empty()) { areas.clear(); areasChanged = true; } }
+		void RemoveTerrain(int key) { if (terrain.erase(key)) terrainChanged = true; }
+		void ClearTerrain() { if (!terrain.empty()) { terrain.clear(); terrainChanged = true; } }
 
 		// Works out whatever changed. Cheap when nothing did.
 		void Refresh()
 		{
-			if (!obstaclesChanged && !areasChanged) return;
+			if (!obstaclesChanged && !terrainChanged) return;
 			bool changed = false;
 			if (obstaclesChanged) { obstaclesChanged = false; changed |= RebuildObstacles(); }
-			if (areasChanged) { areasChanged = false; changed |= RebuildAreaCost(); }
+			if (terrainChanged) { terrainChanged = false; changed |= RebuildTerrain(); }
 			if (changed) ++version;
 		}
 
 	private:
 		mutable std::unordered_map<long, std::shared_ptr<const std::vector<float>>> costCache; // radius * 8 -> cost map
 		mutable std::uint32_t costCacheVersion = 0;
-		bool obstaclesChanged = false, areasChanged = false;
-		int nextPointKey = -1000;
+		bool obstaclesChanged = false, terrainChanged = false;
+		int nextAreaKey = -1000;
+		std::uint64_t terrainOrder = 0;
+		std::vector<std::string> terrainNames; // terrain number n is terrainNames[n - 1]
+
+		static bool SameName(const std::string& a, const std::string& b)
+		{
+			if (a.size() != b.size()) return false;
+			for (std::size_t i = 0; i < a.size(); ++i)
+			{
+				const unsigned char x = (unsigned char)a[i], y = (unsigned char)b[i];
+				if (x != y && !(x < 128 && y < 128 && std::tolower(x) == std::tolower(y))) return false;
+			}
+			return true;
+		}
 
 		// Combines both kinds of obstacles and, if that changed anything, the distance to the nearest obstacle.
 		bool RebuildObstacles()
@@ -284,37 +341,44 @@ namespace FlowPath
 			return true;
 		}
 
-		// Extra cost around each area to avoid: full strength inside, fading to nothing `padding` pixels away.
-		// Returns whether the costs changed.
-		bool RebuildAreaCost()
+		// Paints the terrain areas onto the cells, oldest first, so the last one added wins where they overlap.
+		// Returns whether any cell changed.
+		bool RebuildTerrain()
 		{
-			if (areas.empty())
+			if (terrain.empty())
 			{
-				const bool changed = !areaCost.empty();
-				areaCost.clear();
+				const bool changed = !terrainCost.empty();
+				terrainCost.clear(); terrainType.clear();
 				return changed;
 			}
-			std::vector<float> cost(CellCount(), 0.f);
-			for (const auto& kv : areas)
+			std::vector<const std::pair<TerrainArea, std::uint64_t>*> order;
+			order.reserve(terrain.size());
+			for (const auto& kv : terrain) order.push_back(&kv.second);
+			std::sort(order.begin(), order.end(), [](const auto* a, const auto* b) { return a->second < b->second; });
+			std::vector<float> cost(CellCount(), 1.f);
+			std::vector<std::uint16_t> type(CellCount(), 0);
+			for (const auto* entry : order)
 			{
-				const AvoidArea& z = kv.second;
-				const float p = (std::max)(z.padding, 0.5f * cellSize); // at least the cell the area sits in
-				const CellRect r = RectToCells(z.x0 - p, z.y0 - p, z.x1 + p, z.y1 + p);
-				if (!r.Valid()) continue;
-				for (int cy = r.cy0; cy <= r.cy1; ++cy)
-					for (int cx = r.cx0; cx <= r.cx1; ++cx)
-					{
-						const float px = CenterX(cx), py = CenterY(cy);
-						const float dx = (std::max)((std::max)(z.x0 - px, px - z.x1), 0.f);
-						const float dy = (std::max)((std::max)(z.y0 - py, py - z.y1), 0.f);
-						const float dd = std::sqrt(dx * dx + dy * dy);
-						if (dd >= p) continue;
-						float& c = cost[Index(cx, cy)];
-						c = (std::min)(c + AvoidCost * (1.f - dd / p), 2.f * AvoidCost);
-					}
+				const TerrainArea& z = entry->first;
+				if (!(z.x1 >= z.x0) || !(z.y1 >= z.y0)) continue; // empty, or not a number
+				const auto paint = [&](int cx, int cy) { const int i = Index(cx, cy); cost[(std::size_t)i] = z.multiplier; type[(std::size_t)i] = (std::uint16_t)z.type; };
+				// cells whose centres are inside: cell cx's centre is at originX + (cx + 0.5) * cellSize
+				const float fx0 = (z.x0 - originX) / cellSize - 0.5f, fx1 = (z.x1 - originX) / cellSize - 0.5f;
+				const float fy0 = (z.y0 - originY) / cellSize - 0.5f, fy1 = (z.y1 - originY) / cellSize - 0.5f;
+				const float lo = -1.f, hiX = (float)width, hiY = (float)height; // (keeps huge numbers in range before the cast)
+				const int cx0 = (int)std::ceil((std::min)((std::max)(fx0, lo), hiX)), cy0 = (int)std::ceil((std::min)((std::max)(fy0, lo), hiY));
+				int cx1 = (int)std::ceil((std::min)((std::max)(fx1, lo), hiX)) - 1, cy1 = (int)std::ceil((std::min)((std::max)(fy1, lo), hiY)) - 1;
+				bool any = false;
+				for (int cy = (std::max)(cy0, 0); cy <= (std::min)(cy1, height - 1); ++cy)
+					for (int cx = (std::max)(cx0, 0); cx <= (std::min)(cx1, width - 1); ++cx) { paint(cx, cy); any = true; }
+				if (!any) // smaller than a cell, or between cell centres: the cell its middle is in
+				{
+					const int cx = CellX(0.5f * (z.x0 + z.x1)), cy = CellY(0.5f * (z.y0 + z.y1));
+					if (InBounds(cx, cy)) paint(cx, cy);
+				}
 			}
-			if (cost == areaCost) return false;
-			areaCost.swap(cost);
+			if (cost == terrainCost && type == terrainType) return false;
+			terrainCost.swap(cost); terrainType.swap(type);
 			return true;
 		}
 	};

@@ -17,7 +17,7 @@ namespace FlowPath
 
 	// The part of the map in view. Neighbouring cells of the same colour in a row become one rectangle, so a screen
 	// takes a few hundred.
-	// map: obstacles (red), areas to avoid (blue) and cell lines. radius > 0: what objects of that size see on top of
+	// map: obstacles (red), slow terrain (blue), fast terrain (green) and cell lines. radius > 0: what objects of that size see on top of
 	// the map: cells they cannot enter (orange) and the zone near walls that costs extra (yellow).
 	inline void CollectDebugCells(const Map& m, bool map, float radius,
 		float viewX0, float viewY0, float viewX1, float viewY1, std::vector<DebugFill>& out)
@@ -40,10 +40,12 @@ namespace FlowPath
 				if (map)
 				{
 					if (m.obstacle[idx]) c = Rgba{ 220, 40, 40, 160 };                                      // obstacle
-					else
+					else if (m.TerrainTypeFor(idx))
 					{
-						const float area = m.AreaExtraFor(idx);
-						if (area > 0.01f) c = Rgba{ 40, 90, 255, DebugAlpha(160.f * (std::min)(1.f, area / Map::AvoidCost)) }; // area to avoid
+						// darker the further from normal: full strength at 10 times as slow (or as fast)
+						const float t = m.TerrainCostFor(idx), strength = (std::min)(1.f, std::fabs(std::log(t)) / std::log(10.f));
+						const std::uint8_t a = DebugAlpha(48.f + 112.f * strength);
+						c = t > 1.f ? Rgba{ 40, 90, 255, a } : Rgba{ 30, 190, 80, a };                     // slow / fast (or normal) terrain
 					}
 				}
 				else if (radius > 0.f && !m.obstacle[idx])

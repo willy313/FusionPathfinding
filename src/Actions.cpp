@@ -261,23 +261,26 @@ void Extension::SetBackdropPrecision(int precision)
 }
 
 ///
-/// AREAS TO AVOID (soft obstacles)
+/// TERRAIN
 ///
-/// Unlike obstacles these never block: paths go round them, and cross them when there is no reasonable way round.
-/// They are part of the shared path fields, so they suit things that do not move much (hazards, a boss, a crowded
-/// spot). For objects keeping their distance from each other there is personal space (below).
+/// Terrain makes ground quicker or slower to cross: a cost multiplier (1 = normal, 2 = twice as slow, 0.5 = twice as
+/// fast; kept between 0.1 and 100) and a name, to ask about with the terrain conditions and TerrainAt$. Paths go round
+/// slow terrain and take fast terrain when that is quicker; distances stay the real length in pixels. Where terrain
+/// overlaps, the area added last wins. Terrain is part of the shared path fields, so it suits things that do not move
+/// much: every change means working the paths out again.
 
-// Shared by Add / Remove. Adding an object again moves its area (areas are remembered by Fixed value).
-void Extension::ApplyObjectAreas(bool add, int padding)
+// Shared by Add / Remove. Adding an object again moves and changes its terrain (it is remembered by Fixed value).
+void Extension::ApplyObjectTerrain(bool add, const std::string& name, float multiplier)
 {
 #ifdef _WIN32
 	Runtime.CancelRepeatingObjectAction();
 	const short oil = Runtime.GetOIListIndexFromObjectParam(0);
 	if (oil == -1)
 	{
-		FlowLog::Warn("ObjectAreasNone", "%s areas to avoid: the object has no instances at the moment, nothing to do", add ? "Add" : "Remove");
+		FlowLog::Warn("ObjectTerrainNone", "%s terrain: the object has no instances at the moment, nothing to do", add ? "Add objects as" : "Remove objects from");
 		return;
 	}
+	const int type = add ? sys.map.TerrainType(name) : 0;
 	for (auto pObj : PickedInstances(rhPtr, oil))
 	{
 		HeaderObject* const ho = pObj ? pObj->get_rHo() : nullptr;
@@ -286,55 +289,100 @@ void Extension::ApplyObjectAreas(bool add, int padding)
 		const int fixedValue = ho->GetFixedValue();
 		if (!add)
 		{
-			sys.map.RemoveArea(fixedValue);
+			sys.map.RemoveTerrain(fixedValue);
 			continue;
 		}
 		float left, top, right, bottom;
 		if (!ObjectRect(rhPtr, ho, left, top, right, bottom))
 		{
-			FlowLog::Warn("ObjectRectEmpty", "Add areas to avoid: object %d has an empty size, it is skipped", fixedValue);
+			FlowLog::Warn("ObjectRectEmpty", "Add objects as terrain: object %d has an empty size, it is skipped", fixedValue);
 			continue;
 		}
-		FlowPath::AvoidArea area;
+		FlowPath::TerrainArea area;
 		area.x0 = left; area.y0 = top; area.x1 = right; area.y1 = bottom;
-		area.padding = (float)(std::max)(padding, 0);
-		sys.map.SetArea(fixedValue, area);
+		area.multiplier = multiplier; area.type = type;
+		sys.map.SetTerrain(fixedValue, area);
 	}
 #else
-	(void)add; (void)padding;
+	(void)add; (void)name; (void)multiplier;
 #endif
 }
 
+static void WarnTerrainMultiplier(const char* action, float multiplier)
+{
+	if (!(multiplier >= FlowPath::Map::MinTerrain && multiplier <= FlowPath::Map::MaxTerrain))
+		FlowLog::Warn("TerrainMultiplier", "%s: a multiplier of %g is outside 0.1 to 100 (1 = normal, 2 = twice as slow, 0.5 = twice as fast); the nearest allowed value is used",
+			action, (double)multiplier);
+}
+
+void Extension::AddObjectsAsTerrain(RunObject*, const TCHAR* name, float multiplier)
+{
+	FlowLog::Mark(FlowLog::C_AddTerrain, 0, 0, multiplier);
+	FP_TRY
+	WarnTerrainMultiplier("Add objects as terrain", multiplier);
+	ApplyObjectTerrain(true, name ? DarkEdif::TStringToUTF8(name) : std::string(), multiplier);
+	FP_CATCH_VOID("AddObjectsAsTerrain")
+}
+
+void Extension::AddAreaAsTerrain(int x, int y, int width, int height, const TCHAR* name, float multiplier)
+{
+	FlowLog::Mark(FlowLog::C_AddTerrainArea, x, y, (float)width, (float)height);
+	FP_TRY
+	if (width <= 0 || height <= 0)
+	{
+		FlowLog::Warn("TerrainAreaEmpty", "Add area as terrain: the area is %d x %d px, nothing to add", width, height);
+		return;
+	}
+	WarnTerrainMultiplier("Add area as terrain", multiplier);
+	FlowPath::TerrainArea area;
+	area.x0 = (float)x; area.y0 = (float)y; area.x1 = (float)x + (float)width; area.y1 = (float)y + (float)height;
+	area.multiplier = multiplier;
+	area.type = sys.map.TerrainType(name ? DarkEdif::TStringToUTF8(name) : std::string());
+	sys.map.AddTerrainArea(area);
+	FP_CATCH_VOID("AddAreaAsTerrain")
+}
+
+void Extension::RemoveObjectsFromTerrain(RunObject*)
+{
+	FlowLog::Mark(FlowLog::C_RemoveTerrain);
+	FP_TRY
+	ApplyObjectTerrain(false, std::string(), 1.f);
+	FP_CATCH_VOID("RemoveObjectsFromTerrain")
+}
+
+// Removes every terrain area, objects' and areas given by position alike.
+void Extension::RemoveAllTerrain()
+{
+	FlowLog::Mark(FlowLog::C_RemoveAllTerrain);
+	FP_TRY
+	sys.map.ClearTerrain();
+	FP_CATCH_VOID("RemoveAllTerrain")
+}
+
+// The areas-to-avoid actions terrain replaced: kept out of the menus so events made with them still load. The two
+// that add do nothing; the two that remove remove terrain.
 void Extension::AddObjectsToAvoid(RunObject*, int padding)
 {
 	FlowLog::Mark(FlowLog::C_AddAvoid, padding);
-	FP_TRY
-	ApplyObjectAreas(true, padding);
-	FP_CATCH_VOID("AddObjectsToAvoid")
-}
-
-void Extension::RemoveObjectsToAvoid(RunObject*)
-{
-	FlowLog::Mark(FlowLog::C_RemoveAvoid);
-	FP_TRY
-	ApplyObjectAreas(false, 0);
-	FP_CATCH_VOID("RemoveObjectsToAvoid")
+	FlowLog::Warn("RemovedAction", "Add objects as areas to avoid: this action has been removed, use Terrain > Add objects as terrain (with a multiplier above 1)");
 }
 
 void Extension::AddPositionToAvoid(int x, int y, int radius)
 {
 	FlowLog::Mark(FlowLog::C_AddAvoidPos, x, y, (float)radius);
-	FP_TRY
-	sys.map.AddPointArea((float)x, (float)y, (float)(std::max)(radius, 0));
-	FP_CATCH_VOID("AddPositionToAvoid")
+	FlowLog::Warn("RemovedAction", "Add position as an area to avoid: this action has been removed, use Terrain > Add area as terrain (with a multiplier above 1)");
+}
+
+void Extension::RemoveObjectsToAvoid(RunObject* obj)
+{
+	FlowLog::Mark(FlowLog::C_RemoveAvoid);
+	RemoveObjectsFromTerrain(obj);
 }
 
 void Extension::RemoveAllAreasToAvoid()
 {
 	FlowLog::Mark(FlowLog::C_RemoveAllAvoid);
-	FP_TRY
-	sys.map.ClearAreas();
-	FP_CATCH_VOID("RemoveAllAreasToAvoid")
+	RemoveAllTerrain();
 }
 
 ///

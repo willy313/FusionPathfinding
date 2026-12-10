@@ -48,16 +48,21 @@ For custom movements (Mover with an angle, physics, your own speed code) use `36
 
 Layers are counted from 1, as in Fusion's layer list. Layer numbers are untested in this version: if the wrong layer is used, please report it.
 
-## Areas to avoid (soft obstacles)
-Obstacles block. Areas to avoid only **cost extra**: units go round them when there is a reasonable way round, and cross them when there is not. Use them for hazards, a boss, a crowded spot, anything that is bad to walk through but not impossible.
+## Terrain (menu: Terrain)
+Obstacles block. Terrain makes ground **quicker or slower to cross**: paths go round slow terrain when that is quicker, cross it when there is no reasonable way round, and take fast terrain (a road, a river current) when the detour pays. Use it for swamps, mud, hazards, a boss's corner, roads.
 
 | Action | Use |
 |---|---|
-| Add objects as areas to avoid (padding) | The object's rectangle plus the padding, in pixels, around it. Add the object again after it moves |
-| Add position as an area to avoid (radius) | A circle of the given radius at a position |
-| Remove objects from areas to avoid / Remove all areas to avoid | Take them away again |
+| Add objects as terrain (name, cost multiplier) | The objects' rectangles. Add them again after they move. E.g. every *Swamp* object as terrain "Swamp", multiplier 3 |
+| Add area as terrain (x, y, width, height, name, cost multiplier) | A rectangle in frame coordinates. Adding the same rectangle again changes it rather than adding another, so it may be done every frame |
+| Remove objects from terrain / Remove all terrain | Take it away again |
 
-Areas are part of the shared fields, so they suit things that do not move much. **Do not add the objects you are steering as areas to avoid** (the enemies themselves): each enemy would be pushed away from its own area. Use the next section for that.
+- **Cost multiplier:** 1 = normal, 2 = twice as slow, 3 = three times as slow, 0.5 = twice as fast, 0.25 = four times as fast. Anything from 0.1 to 100 (100 is nearly a wall; outside that range the nearest allowed value is used).
+- **Name:** anything, e.g. "Swamp". The conditions **Object is over terrain "Swamp"** and **Object is over any terrain**, and `TerrainAt$(x, y)`, tell where an object is, so you can slow it down there. Upper and lower case do not matter. Several areas may share a name.
+- **The pathfinder only chooses the way.** Objects move at whatever speed your events give them, so lower an enemy's speed while it is over the swamp, and raise it on the road, or the detour will not pay off for real.
+- **Overlapping terrain:** the area added last wins, e.g. add the swamp first and then the road across it. Adding an object again makes it the newest.
+- **Distances stay in pixels:** `PathDistance`, "has reached (within N px)" and the other distances are the real length of the way the path takes. Terrain changes which way that is, not how it is measured. (Fleeing is the exception: its safe distance counts slow terrain as farther, see Fleeing.)
+- Terrain is part of the shared paths, so it suits things that do not move much: every change means working the paths out again. **Do not add the objects you are steering as terrain** (the enemies themselves): use personal space (below) for that.
 
 ## Personal space (crowds)
 `Give all Enemy personal space, radius 8 to 14 px` (menu: Pathfinder > Add personal space to object) is set once. From then on every enemy instance (also ones created later) pushes its neighbours apart whenever `Direction(...)` is asked for it, and never pushes itself.
@@ -78,7 +83,7 @@ Shows how the extension sees your scene, **drawn over the game while it runs**. 
 
 | Action | Shows |
 |---|---|
-| Show map on screen (also the property "Debug: show the map on screen") | Obstacles in red, areas to avoid in blue (darker = stronger), and the cell lines |
+| Show map on screen (also the property "Debug: show the map on screen") | Obstacles in red, slow terrain in blue, fast terrain in green (darker = further from normal), and the cell lines |
 | Show object outline on screen (object, 1/0) | What objects of that size see: **orange** = cells their hotspot cannot enter, **yellow** = the zone where paths cost extra near walls. For each instance: a **cyan circle** for its pathfinding size, a **green circle** for its personal space (if it has one), its bounding box in dark red and its hotspot as a magenta cross. Several object types can be shown at once |
 | Show all object outlines on screen (1/0) (also the property "Debug: show all object outlines on screen") | The same for every object type the pathfinder works with: objects that ask for a path, their targets, and objects with personal space. A type appears once the extension has worked with it |
 
@@ -92,6 +97,7 @@ The drawing is made when Fusion draws the extension object, so objects drawn in 
 | **All objects have a clear path / have reached their destination** | One yes or no for the whole group, e.g. *when all enemies have arrived, open the door*. Does not change which instances are picked |
 | **Path between positions is clear** | The same with positions and a radius you choose |
 | **Position is inside an obstacle** | Checks one position |
+| **Object is over terrain** (name) / **Object is over any terrain** | Picks the instances whose hotspot is on terrain with that name (any upper or lower case), or on any terrain. Negated, the ones that are not |
 | **Object is fleeing** (Fleeing) | Picks the instances that were told to flee and are not safe yet (see Fleeing). Negated, the ones that are not fleeing |
 | **Object has reached its fleeing destination** (Fleeing) | Picks the instances whose fleeing ended by itself: safe, or at the best spot they could reach. Stays true while they stay there (within two cells), until they flee again or **Stop object fleeing** is used |
 | **Object can see object** (Line of sight) | Picks the instances of the first object that see at least one instance of the second within the given distance (0 = any distance): no obstacle on the straight line between their hotspots. The instances of the second object that are seen are picked too (unless negated, or both are the same object), like Fusion's collision conditions. The cells the hotspots are in do not count, so a grenade lying against a wall is still seen |
@@ -105,16 +111,18 @@ A chasing enemy without flags or an Always event:
     Enemy : Set direction to Direction("Directional pathfinder", Fixed("Enemy"), Fixed("Player"), 32)
 ```
 
-The older "At least one of ... has a clear path / has reached" conditions are no longer in the menus (the two conditions above do the same, and more); events that use them keep working.
+The older "At least one of ... has a clear path / has reached" conditions are no longer in the menus (the two conditions above do the same, and more); events that use them keep working. The old areas-to-avoid actions are replaced by terrain: events with the two that removed areas now remove terrain, and the two that added areas do nothing (add terrain with a multiplier above 1 instead).
 
 ## Expressions
 | Expression | Meaning |
 |---|---|
 | `Direction(fixedA, fixedB, directions)` | Direction for object A to reach object B. `directions` is 4, 8, 16, 32 or 360 |
 | `DirectionAt(ax, ay, bx, by, radius, directions)` | Same with positions and a radius you choose (no crowd avoidance); -1 when there is no path or it has arrived |
-| `PathDistance(fixedA, fixedB)` / `PathDistanceAt(...)` | Path length in pixels (slightly above the true distance near walls); -1 if there is no path |
+| `PathDistance(fixedA, fixedB)` / `PathDistanceAt(...)` | Path length in pixels: the real length of the way the path takes (a decimal number); -1 if there is no path |
 | `HasPath(fixedA, fixedB)` / `HasPathAt(...)` | 1 if a path exists, otherwise 0 |
 | `IsObstacle(x, y)` | 1 if the position is inside an obstacle |
+| `TerrainAt$(x, y)` | The name of the terrain at a position ("" if none) |
+| `TerrainCostAt(x, y)` | The terrain's cost multiplier at a position (1 if none) |
 | `HasReached(fixedA, fixedB, distance)` | 1 if object A has reached object B |
 | `DirectionToNearest(fixedA, fixedAny, directions)` | Direction for object A to whichever instance of another object is nearest *by path* (around walls, not in a straight line) |
 | `DistanceToNearest(fixedA, fixedAny)` | Path length to that nearest instance; -1 if none can be reached |
@@ -170,7 +178,7 @@ To make them wait where they fled to for a while instead of coming straight back
 
 - **Which threats:** an enemy runs from the instances of the threat that are picked when the action runs, all at once, so it never runs from one into another. After **can see**, those are the grenades that were seen; with no condition on the threat, every grenade. A grenade thrown later only counts once the action is done again for it (for example when the enemy sees it), so enemies far away don't start running from a grenade they never saw.
 - **Fleeing ends by itself** once the object is the safe distance away from all of them by path, or has reached the best spot it can get to (the farthest place, or a corner it cannot leave), so it never stands pushing into a wall. In a group, the ones that cannot get any closer to that spot because the others are already there (about one and a half seconds without getting anywhere) have arrived too, so they don't stand jostling for ever. When a threat is gone (a mine that disappeared, a grenade that exploded), it keeps fleeing from where it last was, until it is that far from there too. **Stop object fleeing** ends it at once. A safe distance larger than the map means fleeing only ends with Stop. Doing the action again while the object flees updates the settings and adds threats it did not know yet.
-- **Safe distance** (pixels, by path): 0 = keep running as far away as possible, until Stop is used. Places the threat cannot reach at all count as safe.
+- **Safe distance** (pixels, by path): 0 = keep running as far away as possible, until Stop is used. Places the threat cannot reach at all count as safe. It is measured by how long the way takes, so slow terrain counts as farther and fast terrain as nearer (and squeezing along walls a little farther).
 - **Stretch** (1 to 10): how willing the object is to slip past the threat to reach better escape routes. 1 = away from it, around walls to the places that are really far, but not past the threat, so it can end up cornered; 1.5 to 2 = breaks out sideways, past the threat if that leads somewhere much better. Different enemies can use different values, for example an alterable value.
 - Personal space applies to fleeing objects too.
 - Cost: about one and a half to three normal paths, shared by every object of the same size fleeing from the same threat with the same settings. The fleeing state is forgotten when the object is destroyed or the frame ends.

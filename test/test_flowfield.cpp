@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <chrono>
 #include <cstdlib>
+#include <limits>
 using namespace FlowPath;
 
 static int fails = 0;
@@ -10,6 +11,8 @@ static int fails = 0;
 static CellRect Cells(int cx0, int cy0, int cx1, int cy1) { CellRect r; r.cx0 = cx0; r.cy0 = cy0; r.cx1 = cx1; r.cy1 = cy1; return r; }
 static void Block(System& s, int cx0, int cy0, int cx1, int cy1) { s.map.AddObjectCells(Cells(cx0, cy0, cx1, cy1), +1); }
 static float C(int cell, float cs = 16.f) { return cell * cs + cs * 0.5f; } // centre of a cell in pixels
+// A square of terrain `half` px on each side of (x, y)
+static TerrainArea Square(float x, float y, float half, float multiplier, int type = 1) { TerrainArea a; a.x0 = x - half; a.y0 = y - half; a.x1 = x + half; a.y1 = y + half; a.multiplier = multiplier; a.type = type; return a; }
 
 // Walk an agent along the field; returns steps taken or -1 if it never arrived / lost the path.
 static int Walk(System& s, float x, float y, float bx, float by, float R, float speed, int maxSteps, bool* hitWall)
@@ -222,12 +225,12 @@ int main()
 		CHECK(FormatDirection(a355, 4) == 0.f, "4 directions wraps 355 deg back to 0 (right)");
 		CHECK(FormatDirection(Sample(), 32) == -1.f, "no sample -> -1");
 	}
-	// 16) Areas to avoid (soft obstacles): paths go around them when there is room, but they never block.
+	// 16) Slow terrain: paths go around it when there is room, but it never blocks.
 	{
 		auto closest = [](float zonePad, bool* arrived) {
 			System s; s.ResizeMap(60, 40, 16.f, 0, 0);
 			const float zx = C(30), zy = C(20);
-			if (zonePad > 0.f) s.map.AddPointArea(zx, zy, zonePad);
+			if (zonePad > 0.f) s.map.AddTerrainArea(Square(zx, zy, zonePad, 8.f));
 			float x = C(3), y = C(20), bx = C(55), by = C(20), best = 1e9f; *arrived = false;
 			for (int i = 0; i < 4000; ++i)
 			{
@@ -240,31 +243,94 @@ int main()
 			return best;
 		};
 		bool a0, a1; float c0 = closest(0.f, &a0), c1 = closest(80.f, &a1);
-		printf("      closest approach to the area's centre: without the area %.1f px, with an 80 px area %.1f px\n", c0, c1);
-		CHECK(a0 && a1, "agent reaches the target with and without an area to avoid");
-		CHECK(c1 > c0 + 30.f, "the path bends away from an area to avoid when there is room");
+		printf("      closest approach to the terrain's centre: without it %.1f px, with 160 px of terrain 8 times as slow %.1f px\n", c0, c1);
+		CHECK(a0 && a1, "agent reaches the target with and without slow terrain");
+		CHECK(c1 > c0 + 60.f, "the path goes round slow terrain when there is room");
 	}
 	{
 		System s; s.ResizeMap(60, 40, 16.f, 0, 0);
 		Block(s, 10, 0, 40, 19); Block(s, 10, 23, 40, 39); // a 3-cell corridor (rows 20..22) from x=10 to 40
-		s.map.AddPointArea(C(25), C(21), 100.f);          // an area to avoid filling the whole corridor
+		s.map.AddTerrainArea(Square(C(25), C(21), 100.f, 100.f)); // the slowest terrain, filling the whole corridor
 		bool hit; int steps = Walk(s, C(3), C(21), C(55), C(21), 0.f, 2.f, 6000, &hit);
-		CHECK(steps > 0 && !hit, "an area to avoid never blocks: the agent still crosses it when there is no other way");
+		CHECK(steps > 0 && !hit, "terrain never blocks: the agent still crosses the slowest when there is no other way");
 	}
 	{
 		System s; s.ResizeMap(60, 40, 16.f, 0, 0);
 		float base = s.Query(C(3), C(20), C(55), C(20), 0.f).distance;
-		int k = s.map.AddPointArea(C(30), C(20), 80.f);
+		CHECK(std::fabs(base - (C(55) - C(3))) < 1.f, "the distance in the open is the straight line, in pixels");
+		const int k = 5;
+		s.map.SetTerrain(k, Square(C(30), C(20), 80.f, 8.f));
 		float with = s.Query(C(3), C(20), C(55), C(20), 0.f).distance;
-		s.map.SetArea(k, AvoidArea{ C(30), C(5), C(30), C(5), 80.f }); // same key = the area moves away
+		s.map.SetTerrain(k, Square(C(30), C(5), 40.f, 8.f)); // same key = the area moves away
 		float moved = s.Query(C(3), C(20), C(55), C(20), 0.f).distance;
-		s.map.RemoveArea(k);
+		s.map.RemoveTerrain(k);
 		float removed = s.Query(C(3), C(20), C(55), C(20), 0.f).distance;
-		CHECK(with > base + 1.f, "an area to avoid raises the cost of the way through it");
-		CHECK(moved < with, "moving an area to avoid away makes the way through cheaper again");
-		CHECK(std::fabs(removed - base) < 0.5f, "removing the area restores the original distance");
-		s.map.AddPointArea(C(30), C(20), 80.f); s.map.ClearAreas();
-		CHECK(std::fabs(s.Query(C(3), C(20), C(55), C(20), 0.f).distance - base) < 0.5f, "clearing all areas to avoid restores the original distance");
+		CHECK(with > base + 20.f, "slow terrain in the way: the path goes round it, so it is longer (in real pixels)");
+		CHECK(std::fabs(moved - base) < 0.5f, "moving the terrain out of the way gives the straight line again");
+		CHECK(std::fabs(removed - base) < 0.5f, "removing the terrain restores the original distance");
+		s.map.AddTerrainArea(Square(C(30), C(20), 80.f, 8.f)); s.map.ClearTerrain();
+		CHECK(std::fabs(s.Query(C(3), C(20), C(55), C(20), 0.f).distance - base) < 0.5f, "clearing all terrain restores the original distance");
+	}
+	// 16b) Terrain: fast terrain, overlapping areas, names, distances in real pixels.
+	{
+		// A road (twice as fast) along the top: worth a detour, and the distance is still the real length
+		System s; s.ResizeMap(60, 40, 16.f, 0, 0);
+		const float plain = s.Query(C(3), C(20), C(55), C(20), 0.f).distance;
+		TerrainArea road; road.x0 = C(3) - 8.f; road.x1 = C(55) + 8.f; road.y0 = C(4) - 8.f; road.y1 = C(4) + 8.f; road.multiplier = 0.25f; road.type = 2;
+		s.map.SetTerrain(1, road);
+		float topY = 1e9f; float x = C(3), y = C(20);
+		for (int i = 0; i < 3000; ++i)
+		{
+			const Sample m = s.Query(x, y, C(55), C(20), 0.f);
+			if (!m.reachable || m.atTarget) break;
+			x += m.vec.x * 2.f; y += m.vec.y * 2.f; topY = (std::min)(topY, y);
+		}
+		const float viaRoad = s.Query(C(3), C(20), C(55), C(20), 0.f).distance;
+		printf("      straight %.0f px; with a road four times as fast 256 px away the path reaches y = %.0f, %.0f px long\n", plain, topY, viaRoad);
+		CHECK(topY < C(6), "a fast road is worth a detour: the path goes up to it");
+		CHECK(viaRoad > plain + 300.f, "the distance is the real length of the way (longer than the straight line), not its cost");
+
+		// Overlapping areas: the one added last wins, also when an older one is changed (it then counts as added last)
+		System t; t.ResizeMap(20, 20, 16.f, 0, 0);
+		const int swamp = t.map.TerrainType("Swamp"), road2 = t.map.TerrainType("Road");
+		CHECK(swamp == 1 && road2 == 2 && t.map.TerrainType("SWAMP") == 1 && t.map.FindTerrainType("swamp") == 1 && t.map.FindTerrainType("Lava") == 0,
+			"terrain names get numbers from 1, the same name (any case) the same number, unknown names 0");
+		CHECK(t.map.TerrainName(2) == "Road" && t.map.TerrainName(0).empty() && t.map.TerrainName(9).empty(), "terrain numbers give back their names");
+		t.map.SetTerrain(1, Square(160.f, 160.f, 80.f, 3.f, swamp));
+		t.map.SetTerrain(2, Square(160.f, 160.f, 16.f, 0.5f, road2));
+		t.map.Refresh();
+		const int mid = t.map.Index(10, 10), edge = t.map.Index(6, 10), out = t.map.Index(2, 2);
+		CHECK(t.map.TerrainTypeFor(mid) == road2 && t.map.TerrainCostFor(mid) == 0.5f && t.map.TerrainTypeFor(edge) == swamp && t.map.TerrainCostFor(edge) == 3.f,
+			"overlapping terrain: the area added last wins");
+		CHECK(t.map.TerrainTypeFor(out) == 0 && t.map.TerrainCostFor(out) == 1.f, "outside every area: no terrain, normal cost");
+		t.map.SetTerrain(1, Square(160.f, 160.f, 80.f, 4.f, swamp)); // changed: now the newest
+		t.map.Refresh();
+		CHECK(t.map.TerrainTypeFor(mid) == swamp && t.map.TerrainCostFor(mid) == 4.f, "changing an area makes it the newest, so it now wins");
+		// Cells whose centres are inside; an area smaller than a cell still marks the cell its middle is in
+		t.map.ClearTerrain();
+		TerrainArea a; a.x0 = 32.f; a.x1 = 64.f; a.y0 = 32.f; a.y1 = 48.f; a.multiplier = 2.f; a.type = swamp; // cells 2..3 x 2
+		t.map.SetTerrain(1, a);
+		TerrainArea tiny; tiny.x0 = 100.f; tiny.x1 = 102.f; tiny.y0 = 100.f; tiny.y1 = 101.f; tiny.multiplier = 2.f; tiny.type = road2; // in cell 6, 6
+		t.map.SetTerrain(2, tiny);
+		t.map.Refresh();
+		int marked = 0; for (int i = 0; i < 400; ++i) marked += t.map.TerrainTypeFor(i) != 0;
+		CHECK(marked == 3 && t.map.TerrainTypeFor(t.map.Index(2, 2)) && t.map.TerrainTypeFor(t.map.Index(3, 2)) && t.map.TerrainTypeFor(t.map.Index(6, 6)) == road2,
+			"terrain covers the cells whose centres are inside it, and at least the cell its middle is in");
+		// Multipliers are kept within 0.1 .. 100
+		TerrainArea z = Square(160.f, 160.f, 8.f, 0.f, swamp); t.map.SetTerrain(3, z);
+		z.multiplier = 1e9f; t.map.SetTerrain(4, Square(300.f, 300.f, 8.f, 1e9f, swamp));
+		t.map.SetTerrain(5, Square(40.f, 280.f, 8.f, -5.f, swamp));
+		t.map.SetTerrain(6, Square(280.f, 40.f, 8.f, std::numeric_limits<float>::quiet_NaN(), swamp));
+		CHECK(t.map.terrain[3].first.multiplier == Map::MinTerrain && t.map.terrain[4].first.multiplier == Map::MaxTerrain &&
+			t.map.terrain[5].first.multiplier == Map::MinTerrain && t.map.terrain[6].first.multiplier == 1.f,
+			"terrain multipliers are kept between 0.1 and 100 (not a number: 1)");
+
+		// Along a wall a large object's path costs extra (it keeps off the wall), but the distance is the real length
+		System w; w.ResizeMap(60, 40, 16.f, 0, 0);
+		Block(w, 0, 0, 59, 17); Block(w, 0, 23, 59, 39); // a corridor 5 cells high
+		const float d = w.Query(C(3), C(20), C(55), C(20), 30.f).distance;
+		printf("      along a corridor a little wider than the object: %.1f px (straight line %.0f px)\n", d, C(55) - C(3));
+		CHECK(std::fabs(d - (C(55) - C(3))) < 4.f, "near walls the distance is still the real length, not inflated by the cost of being close to them");
 	}
 	// 17) Crowd avoidance: neighbours push each other apart; the mover itself is excluded.
 	{
@@ -336,9 +402,9 @@ int main()
 			CHECK(steps > 0 && (R == 0.f || !hit), msg); // a point-sized mover may graze the corner it goes round
 		}
 		System s; s.ResizeMap(60, 40, 16.f, 0, 0);
-		s.map.AddPointArea(C(30), 320.f, 80.f);
+		s.map.AddTerrainArea(Square(C(30), 320.f, 80.f, 8.f));
 		bool hit; int steps = Walk(s, C(3), 320.f, C(55), 320.f, 0.f, 2.f, 6000, &hit);
-		CHECK(steps > 0, "area to avoid exactly between start and target: agent still gets round it");
+		CHECK(steps > 0, "slow terrain exactly between start and target: agent still gets round it");
 	}
 	// 20) Crowd pushes must never drive units into walls (a crowd squeezed into a corner pocket).
 	{
@@ -409,7 +475,7 @@ int main()
 		CHECK(s.fields.size() == 40, "40 different targets on a normal-sized grid all stay cached");
 		System big; big.ResizeMap(512, 512, 16.f, 0, 0);
 		for (int i = 0; i < 60; ++i) big.Query(C(1), C(1), C(2 + i), C(20), 0.f);
-		const size_t perField = 512u * 512u * 12u;
+		const size_t perField = 512u * 512u * 16u; // cost, length, direction
 		CHECK(big.fields.size() == (std::max)((size_t)4, (size_t)((64u << 20) / perField)) && big.fields.size() < 40, "on a huge grid the cache holds fewer fields so memory stays bounded");
 	}
 	// 25) "Clear" path: it must lead to the target itself, not just to the nearest usable spot.

@@ -38,6 +38,8 @@ namespace FlowPath
 
 		// What the field answers with (complete once `ready`)
 		std::vector<float> dist;         // cost to the destination in cells (Inf = cannot get there)
+		std::vector<float> length;       // Single and Nearest: the real length of that way, in cells (not counting
+		                                 // what walls and terrain add to the cost). Empty for Flee
 		std::vector<Vec2> dir;           // unit direction per cell, towards the destination (screen space: +x right, +y down)
 		std::shared_ptr<const std::vector<float>> cost; // the cell costs it was built with (Inf = blocked for this size)
 		bool ready = false;              // a build has completed at least once
@@ -104,6 +106,7 @@ namespace FlowPath
 			float* const wk = work.data();
 			int* const own = buildOwner.empty() ? nullptr : buildOwner.data();
 			float* const via = buildVia.empty() ? nullptr : buildVia.data();
+			float* const len = buildLength.empty() ? nullptr : buildLength.data();
 			const float* const ex = extraCell.empty() ? nullptr : extraCell.data();
 			std::size_t settled = 0;
 			while (queue.Size() > 0)
@@ -131,17 +134,23 @@ namespace FlowPath
 					// First-order upwind solution of |grad T| = s from the settled neighbours on each axis
 					const int nx = ni % W, ny = ni / W;
 					float ax = Inf, ay = Inf;
-					if (nx > 0) ax = fin[ni - 1];
-					if (nx + 1 < W) ax = (std::min)(ax, fin[ni + 1]);
-					if (ny > 0) ay = fin[ni - W];
-					if (ny + 1 < H) ay = (std::min)(ay, fin[ni + W]);
-					float nd;
-					if (ax == Inf) nd = ay + s;
-					else if (ay == Inf) nd = ax + s;
+					int bx = -1, by = -1; // the neighbours that gave ax and ay
+					if (nx > 0) { ax = fin[ni - 1]; bx = ni - 1; }
+					if (nx + 1 < W && fin[ni + 1] < ax) { ax = fin[ni + 1]; bx = ni + 1; }
+					if (ny > 0) { ay = fin[ni - W]; by = ni - W; }
+					if (ny + 1 < H && fin[ni + W] < ay) { ay = fin[ni + W]; by = ni + W; }
+					float nd, wx = 0.f, wy = 0.f; // nd, and how much the way in comes along each axis (for the length)
+					if (ax == Inf) { nd = ay + s; wy = 1.f; }
+					else if (ay == Inf) { nd = ax + s; wx = 1.f; }
 					else
 					{
 						const float diff = std::fabs(ax - ay);
-						nd = diff >= s ? (std::min)(ax, ay) + s : (ax + ay + std::sqrt(2.f * s * s - diff * diff)) * 0.5f;
+						if (diff >= s) { nd = (std::min)(ax, ay) + s; (ax <= ay ? wx : wy) = 1.f; }
+						else
+						{
+							nd = (ax + ay + std::sqrt(2.f * s * s - diff * diff)) * 0.5f;
+							wx = (nd - ax) / s; wy = (nd - ay) / s; // the direction of travel (a unit vector)
+						}
 					}
 					if (nd < wk[ni])
 					{
@@ -149,6 +158,14 @@ namespace FlowPath
 						queue.Push({ nd, ni });
 						if (own) own[ni] = own[i]; // reached from this cell, so it leads to the same destination
 						if (via) via[ni] = via[i] + ex[i]; // and its way crosses what this one's does, and this cell
+						// The real length, carried along the way in the same upwind manner: arriving along (wx, wy),
+						// (L - Lx) wx + (L - Ly) wy = 1 (one cell of length per cell crossed). Equal to the cost where
+						// every cell costs 1.
+						if (len)
+						{
+							const float lx = bx >= 0 ? len[bx] : 0.f, ly = by >= 0 ? len[by] : 0.f;
+							len[ni] = (1.f + wx * lx + wy * ly) / (wx + wy);
+						}
 					}
 				}
 			}
@@ -210,6 +227,7 @@ namespace FlowPath
 		std::vector<int> buildIds, buildStart;
 		std::vector<char> buildFree;
 		std::vector<float> buildVia, extraCell; // viaExtra being built; the extra cost per cell
+		std::vector<float> buildLength;  // length being built
 		BucketQueue queue;
 
 		void StartBuild(const Map& m)
@@ -239,6 +257,7 @@ namespace FlowPath
 			const std::size_t n = m.CellCount();
 			work.assign(n, Inf);
 			final_.assign(n, Inf);
+			if (kind != FieldKind::Flee) buildLength.assign(n, 0.f); else buildLength.clear();
 			float maxStep = 1.f;
 			for (float v : c) if (v != Inf && v > maxStep) maxStep = v;
 
@@ -290,6 +309,8 @@ namespace FlowPath
 		void Finish(const Map& m)
 		{
 			dist.swap(final_);
+			length.swap(buildLength);
+			buildLength = std::vector<float>();
 			owner.swap(buildOwner);
 			viaExtra.swap(buildVia);
 			buildVia = std::vector<float>(); extraCell = std::vector<float>();
@@ -359,7 +380,7 @@ namespace FlowPath
 	struct Sample
 	{
 		Vec2 vec;             // unit direction, screen space (+y down); zero if there is none or the mover has arrived
-		float distance = Inf; // approximate path length in pixels (a little longer than the real one near walls); Inf if unreachable
+		float distance = Inf; // path length in pixels (the real length of the way the path takes); Inf if unreachable
 		bool reachable = false;
 		bool atTarget = false;
 		// The destination itself is not usable for this mover (it stands in a wall, or somewhere too narrow for this
@@ -413,7 +434,8 @@ namespace FlowPath
 	// `approach` (pixels, 0 = off) is for destination precision: the field then leads to a spot near the destination
 	// rather than the destination itself, so within this distance of the aim, with nothing in between, the mover
 	// heads straight for the aim instead.
-	inline Sample SampleField(const Map& m, const Field& f, float px, float py, const Aim& aim, float approach = 0.f)
+	// `byCost`: the distance is the path's cost instead of its real length (fleeing measures "far" by how long it takes).
+	inline Sample SampleField(const Map& m, const Field& f, float px, float py, const Aim& aim, float approach = 0.f, bool byCost = false)
 	{
 		Sample s;
 		if (!f.ready || !f.hasTarget) return s;
@@ -445,7 +467,7 @@ namespace FlowPath
 				const float w = (i ? tfx : 1.f - tfx) * (j ? tfy : 1.f - tfy);
 				if (w <= 0.f) continue;
 				vx += f.dir[idx].x * w; vy += f.dir[idx].y * w;
-				dsum += f.dist[idx] * w;
+				dsum += (byCost || f.length.empty() ? f.dist[idx] : f.length[idx]) * w;
 				wsum += w;
 			}
 		if (wsum > 1e-6f) { vx /= wsum; vy /= wsum; dsum /= wsum; }
@@ -468,7 +490,8 @@ namespace FlowPath
 				if (deep)
 				{
 					vx = ex; vy = ey;
-					dsum = f.dist[m.Index(cx, cy)] + el / m.cellSize;
+					const int ci = m.Index(cx, cy);
+					dsum = (byCost || f.length.empty() ? f.dist[ci] : f.length[ci]) + el / m.cellSize;
 				}
 				else
 				{

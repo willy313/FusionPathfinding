@@ -57,6 +57,10 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 	LinkAction(30, StopObjectsFleeing);
 	LinkAction(31, SetCrowdSpreading);
 	LinkAction(32, DebugShowAllObjects);
+	LinkAction(33, AddObjectsAsTerrain);
+	LinkAction(34, AddAreaAsTerrain);
+	LinkAction(35, RemoveObjectsFromTerrain);
+	LinkAction(36, RemoveAllTerrain);
 
 	LinkCondition(0, PositionIsObstacle);
 	LinkCondition(1, PathBetweenObjectsIsClear);
@@ -70,6 +74,8 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 	LinkCondition(9, ObjectCanSeeObject);
 	LinkCondition(10, ObjectIsFleeing);
 	LinkCondition(11, ObjectReachedFleeDestination);
+	LinkCondition(12, ObjectIsOverTerrain);
+	LinkCondition(13, ObjectIsOverAnyTerrain);
 
 	LinkExpression(0, Direction);
 	LinkExpression(1, DirectionAt);
@@ -93,6 +99,8 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 	LinkExpression(19, FleeDirection);
 	LinkExpression(20, FleeDirectionAt);
 	LinkExpression(21, FleeingDirection);
+	LinkExpression(22, TerrainAt);
+	LinkExpression(23, TerrainCostAt);
 
 	// Properties set in the Fusion editor
 	const int cell = (std::max)(2, (int)edPtr->Props.GetPropertyNum("Pathfinding resolution: cell size (pixels)"sv));
@@ -131,7 +139,7 @@ void Extension::WatchForCrashes()
 	watchingCrashes = true;
 }
 
-// Objects destroyed while they were obstacles or areas to avoid would otherwise stay on the map for good.
+// Objects destroyed while they were obstacles or terrain would otherwise stay on the map for good.
 void Extension::ForgetDestroyedObjects()
 {
 #ifdef _WIN32
@@ -146,11 +154,11 @@ void Extension::ForgetDestroyedObjects()
 		it = objectObstacles.erase(it);
 	}
 	std::vector<int> gone;
-	for (const auto& area : sys.map.areas)
-		if (area.first >= 0 && !Runtime.RunObjPtrFromFixed(area.first)) // negative keys are positions, not objects
+	for (const auto& area : sys.map.terrain)
+		if (area.first >= 0 && !Runtime.RunObjPtrFromFixed(area.first)) // negative keys are areas given by position
 			gone.push_back(area.first);
 	for (const int key : gone)
-		sys.map.RemoveArea(key);
+		sys.map.RemoveTerrain(key);
 	for (auto it = fleeing.begin(); it != fleeing.end();)
 		it = Runtime.RunObjPtrFromFixed(it->first) ? std::next(it) : fleeing.erase(it);
 	for (auto it = fleeReached.begin(); it != fleeReached.end();)
@@ -179,7 +187,7 @@ REFLAG Extension::Handle()
 	FlowLog::Snapshot snap;
 	snap.mapW = sys.map.width; snap.mapH = sys.map.height; snap.cell = sys.map.cellSize;
 	snap.fields = (int)sys.fields.size(); snap.agents = (int)sys.crowd.agents.size(); snap.groups = (int)avoidGroups.size();
-	snap.obstacleObjects = (int)objectObstacles.size(); snap.areas = (int)sys.map.areas.size();
+	snap.obstacleObjects = (int)objectObstacles.size(); snap.terrain = (int)sys.map.terrain.size();
 	FlowLog::Logger::Get().SetSnapshot(snap);
 
 	// On-screen debug drawing: cover the window so Fusion asks the object to draw, and redraw every frame.

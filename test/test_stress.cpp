@@ -106,14 +106,17 @@ int main()
 		s.map.Refresh();
 		s.Query(50.f, 50.f, 900.f, 300.f, 8.f);
 		const std::uint32_t v = s.map.version;
-		// an object re-added where it already was, and an area to avoid set to what it already is
+		// an object re-added where it already was, and terrain set to what it already is
 		const CellRect r = s.map.RectToCells(300, 0, 316, 500);
 		s.map.AddObjectCells(r, -1); s.map.AddObjectCells(r, +1);
-		AvoidArea z; z.x0 = 100; z.y0 = 100; z.x1 = 140; z.y1 = 140; z.padding = 20;
-		s.map.SetArea(7, z); s.map.Refresh();
+		TerrainArea z; z.x0 = 100; z.y0 = 100; z.x1 = 140; z.y1 = 140; z.multiplier = 3.f; z.type = 1;
+		s.map.SetTerrain(7, z); s.map.Refresh();
 		const std::uint32_t v2 = s.map.version;
-		s.map.SetArea(7, z); s.map.Refresh();
-		CHECK(s.map.version == v2 && v2 == v + 1, "re-adding the same obstacle or area does not count as a change");
+		s.map.SetTerrain(7, z); s.map.AddTerrainArea(z); s.map.AddTerrainArea(z); s.map.Refresh();
+		const std::uint32_t v3 = s.map.version;
+		s.map.AddTerrainArea(z); s.map.Refresh();
+		CHECK(s.map.version == v2 && v2 == v + 1, "re-adding the same obstacle or terrain does not count as a change");
+		CHECK(s.map.version == v3 && s.map.terrain.size() == 2, "the same area added by position again, every frame, stays one area");
 		s.map.ClearBackdrops(s.map.RectToCells(0, 0, 960, 640)); s.map.Refresh();
 		CHECK(s.map.version == v2, "forgetting backdrops that were never there does not count as a change");
 	}

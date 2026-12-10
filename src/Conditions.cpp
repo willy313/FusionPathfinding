@@ -316,3 +316,40 @@ bool Extension::ObjectReachedFleeDestination(int objectList)
 #endif
 	FP_CATCH("ObjectReachedFleeDestination", false)
 }
+
+// Picks the instances whose hotspot is on terrain with this name (any upper or lower case).
+bool Extension::ObjectIsOverTerrain(int objectList, const TCHAR* name)
+{
+	FlowLog::Mark(FlowLog::C_CondTerrain, objectList);
+	FP_TRY
+#ifdef _WIN32
+	sys.map.Refresh();
+	const int type = sys.map.FindTerrainType(name ? DarkEdif::TStringToUTF8(name) : std::string());
+	return PickObjects(objectList, [&](HeaderObject* ho) {
+		const int cx = sys.map.CellX((float)ho->get_X()), cy = sys.map.CellY((float)ho->get_Y());
+		return type != 0 && sys.map.InBounds(cx, cy) && sys.map.TerrainTypeFor(sys.map.Index(cx, cy)) == type;
+	});
+#else
+	(void)objectList; (void)name;
+	return false;
+#endif
+	FP_CATCH("ObjectIsOverTerrain", false)
+}
+
+// Picks the instances whose hotspot is on any terrain.
+bool Extension::ObjectIsOverAnyTerrain(int objectList)
+{
+	FlowLog::Mark(FlowLog::C_CondAnyTerrain, objectList);
+	FP_TRY
+#ifdef _WIN32
+	sys.map.Refresh();
+	return PickObjects(objectList, [&](HeaderObject* ho) {
+		const int cx = sys.map.CellX((float)ho->get_X()), cy = sys.map.CellY((float)ho->get_Y());
+		return sys.map.InBounds(cx, cy) && sys.map.TerrainTypeFor(sys.map.Index(cx, cy)) != 0;
+	});
+#else
+	(void)objectList;
+	return false;
+#endif
+	FP_CATCH("ObjectIsOverAnyTerrain", false)
+}

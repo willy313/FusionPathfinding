@@ -36,6 +36,7 @@ namespace FlowLog
 		C_SetDestinationPrecision, C_SetFollowEvery, C_SetChaseDistance, C_CondLineOfSight,
 		C_DirectionToNearest, C_DistanceToNearest, C_NearestTarget, C_FleeDirection, C_FleeDirectionAt,
 		C_MakeFlee, C_StopFlee, C_CondCanSee, C_CondFleeing, C_FleeingDirection, C_CondFleeReached, C_SetCrowdSpread, C_DebugShowAll,
+		C_AddTerrain, C_AddTerrainArea, C_RemoveTerrain, C_RemoveAllTerrain, C_CondTerrain, C_CondAnyTerrain, C_TerrainAt, C_TerrainCostAt,
 		C_Handle, C_RefreshAgents, C_Construct, C_Destruct,
 		C_Count
 	};
@@ -50,6 +51,7 @@ namespace FlowLog
 		"Action SetDestinationPrecision", "Action SetMovingTargetUpdate", "Action SetMaxChaseDistance", "Condition LineOfSight",
 		"Expression DirectionToNearest", "Expression DistanceToNearest", "Expression NearestTarget", "Expression FleeDirection", "Expression FleeDirectionAt",
 		"Action MakeObjectsFlee", "Action StopObjectsFleeing", "Condition ObjectCanSeeObject", "Condition ObjectIsFleeing", "Expression FleeingDirection", "Condition ObjectReachedFleeDestination", "Action SetCrowdSpreading", "Action DebugShowAllObjects",
+		"Action AddObjectsAsTerrain", "Action AddAreaAsTerrain", "Action RemoveObjectsFromTerrain", "Action RemoveAllTerrain", "Condition ObjectIsOverTerrain", "Condition ObjectIsOverAnyTerrain", "Expression TerrainAt", "Expression TerrainCostAt",
 		"Handle (per-frame update)", "RefreshAgents", "Extension created", "Extension destroyed"
 	};
 
@@ -63,7 +65,7 @@ namespace FlowLog
 	}
 
 	// What the extension looked like when it was last updated (shown in crash reports).
-	struct Snapshot { int mapW = 0, mapH = 0; float cell = 0.f; int fields = 0, agents = 0, groups = 0, obstacleObjects = 0, areas = 0; };
+	struct Snapshot { int mapW = 0, mapH = 0; float cell = 0.f; int fields = 0, agents = 0, groups = 0, obstacleObjects = 0, terrain = 0; };
 
 	class Logger
 	{
@@ -339,7 +341,7 @@ namespace FlowLog
 			put("  call stack:\r\n");
 			for (USHORT i = 0; i < nf; ++i) { char w[300]; Where(frames[i], w, sizeof w); std::snprintf(line, sizeof line, "    #%u %s\r\n", (unsigned)i, w); put(line); }
 			const Snapshot& s = L().snap;
-			std::snprintf(line, sizeof line, "  state: map %dx%d cells of %.0f px, %d remembered destinations, %d objects with personal space (%d types), %d objects as obstacles, %d areas to avoid\r\n", s.mapW, s.mapH, s.cell, s.fields, s.agents, s.groups, s.obstacleObjects, s.areas);
+			std::snprintf(line, sizeof line, "  state: map %dx%d cells of %.0f px, %d remembered destinations, %d objects with personal space (%d types), %d objects as obstacles, %d terrain areas\r\n", s.mapW, s.mapH, s.cell, s.fields, s.agents, s.groups, s.obstacleObjects, s.terrain);
 			put(line);
 			put("  last actions (newest first):\r\n");
 			CrumbEntry recent[24]; const int n = L().Recent(recent, 24);

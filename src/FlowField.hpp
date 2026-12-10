@@ -1,7 +1,7 @@
 #pragma once
 // Directional pathfinder: the pathfinding itself, in plain C++ without Fusion, so it can be tested on its own.
 //
-//  PathMap.hpp        the map: cells, obstacles (backdrops and objects), areas to avoid
+//  PathMap.hpp        the map: cells, obstacles (backdrops and objects), terrain
 //  PathField.hpp      a path field: the way to a destination from everywhere, for one object size
 //  Crowd.hpp          personal space: objects keeping their distance from each other
 //  DebugPictures.hpp  pictures of the map for the debug actions and the on-screen drawing
@@ -253,7 +253,7 @@ namespace FlowPath
 					for (std::size_t i = 0; i < use->dist.size(); ++i)
 					{
 						if (!use->Usable((int)i)) continue;
-						const float b = use->dist[i] * map.cellSize / bin;
+						const float b = (use->length.empty() ? use->dist[i] : use->length[i]) * map.cellSize / bin;
 						if (b < (float)cells.size()) ++cells[(std::size_t)b];
 					}
 			}
@@ -389,7 +389,7 @@ namespace FlowPath
 		std::size_t FieldLimit() const
 		{
 			if (maxFields) return maxFields;
-			const std::size_t perField = map.CellCount() * 12; // cost (4 bytes) + direction (8 bytes) per cell
+			const std::size_t perField = map.CellCount() * 16; // cost and length (4 bytes each) + direction (8 bytes) per cell
 			return (std::min)((std::size_t)256, (std::max)((std::size_t)4, perField ? memoryBudget / perField : (std::size_t)256));
 		}
 
@@ -780,10 +780,11 @@ namespace FlowPath
 			PrepareFlee(flee, threat, (float)fs.safeCells, fs.stretch);
 			Build(flee);
 
-			// Safe already? Judged on the threat's own field
+			// Safe already? Judged on the threat's own field, by path cost like the flee map (slow terrain counts as
+			// farther, fast terrain as nearer)
 			const Field* const t = threatKey.kind == FieldKind::Nearest ? (threat.ready ? &threat : nullptr) : Ready(threatKey, threat);
 			if (!t) return Sample();
-			const Sample fromThreat = SampleField(map, *t, ax, ay, Aim());
+			const Sample fromThreat = SampleField(map, *t, ax, ay, Aim(), 0.f, true);
 			if (!fromThreat.reachable || (fs.safe > 0.f && fromThreat.distance >= fs.safe))
 			{
 				Sample s;
