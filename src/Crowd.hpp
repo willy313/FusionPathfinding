@@ -143,12 +143,18 @@ namespace FlowPath
 		// corridor or a dead end, where there is little room, the queue counts as arrived.
 		// `settled` (optional, one per object): objects that have stopped getting closer; touching the clump, they
 		// join it whether it is packed or not, so an object that cannot get past the others stops instead of pushing.
+		// The room an object takes up in a packed clump (square pixels), and how much of the room the clump must fill.
+		static float Footprint(const Agent& a) { const float r = a.rMin > 0.f ? a.rMin : a.pathR; return 4.f * r * r; }
+		// The same, but at least its body (its pathfinding size), however small its personal space
+		static float BodyFootprint(const Agent& a) { const float r = (std::max)(a.rMin, a.pathR); return 4.f * r * r; }
+		static constexpr float PackedShare = 0.35f;
+		// `waitingOut` (optional) receives the objects that touch the clump but were not let in (they queue).
 		template<class Area> std::vector<char> ReachedByPackedClump(const std::vector<char>& core, const std::vector<float>& dist, Area areaWithin,
-			const std::vector<char>* settled = nullptr, float slack = 1.15f) const
+			const std::vector<char>* settled = nullptr, float slack = 1.15f, std::vector<char>* waitingOut = nullptr) const
 		{
 			std::vector<char> reached(core);
 			reached.resize(agents.size(), 0);
-			const auto footprint = [](const Agent& a) { const float r = a.rMin > 0.f ? a.rMin : a.pathR; return 4.f * r * r; };
+			const auto footprint = [](const Agent& a) { return Footprint(a); };
 			const auto isSettled = [&](std::size_t i) { return settled && i < settled->size() && (*settled)[i]; };
 			std::vector<char> queued(agents.size(), 0);
 			float packed = 0.f;
@@ -175,7 +181,7 @@ namespace FlowPath
 				{
 					const Item it = next.top(); next.pop();
 					const bool stopped = isSettled(it.second);
-					if (!stopped && packed + footprint(agents[it.second]) < 0.35f * areaWithin(it.first))
+					if (!stopped && packed + footprint(agents[it.second]) < PackedShare * areaWithin(it.first))
 					{
 						waiting.push_back(it);
 						continue;
@@ -193,6 +199,11 @@ namespace FlowPath
 				}
 				else
 					grew = false;
+			}
+			if (waitingOut)
+			{
+				waitingOut->assign(agents.size(), 0);
+				for (const Item& w : waiting) (*waitingOut)[w.second] = 1;
 			}
 			return reached;
 		}

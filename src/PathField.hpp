@@ -47,6 +47,9 @@ namespace FlowPath
 
 		// Nearest: per cell, which of the destinations is nearest (an index into the lists below, -1 = none)
 		std::vector<int> owner;
+		// Single with extra costs: per cell, the extra cost its way to the destination crosses (beyond the cell
+		// itself), e.g. large through a crowd and small round it. Empty without extra costs.
+		std::vector<float> viaExtra;
 		std::vector<int> seedIds;        // per destination: the id it was given (a Fixed value)
 		std::vector<int> seedStart;      // per destination: the cell it grows from (moved out of a wall if needed; -1 if none)
 		std::vector<char> seedFree;      // per destination: its own cell is usable (not in a wall, not too narrow)
@@ -100,6 +103,8 @@ namespace FlowPath
 			float* const fin = final_.data();
 			float* const wk = work.data();
 			int* const own = buildOwner.empty() ? nullptr : buildOwner.data();
+			float* const via = buildVia.empty() ? nullptr : buildVia.data();
+			const float* const ex = extraCell.empty() ? nullptr : extraCell.data();
 			std::size_t settled = 0;
 			while (queue.Size() > 0)
 			{
@@ -143,6 +148,7 @@ namespace FlowPath
 						wk[ni] = nd;
 						queue.Push({ nd, ni });
 						if (own) own[ni] = own[i]; // reached from this cell, so it leads to the same destination
+						if (via) via[ni] = via[i] + ex[i]; // and its way crosses what this one's does, and this cell
 					}
 				}
 			}
@@ -203,6 +209,7 @@ namespace FlowPath
 		std::vector<int> buildOwner; // Nearest: which destination each cell was reached from
 		std::vector<int> buildIds, buildStart;
 		std::vector<char> buildFree;
+		std::vector<float> buildVia, extraCell; // viaExtra being built; the extra cost per cell
 		BucketQueue queue;
 
 		void StartBuild(const Map& m)
@@ -214,10 +221,19 @@ namespace FlowPath
 			if (!extraCost.empty())
 			{
 				auto withExtra = std::make_shared<std::vector<float>>(*buildCost);
+				extraCell.assign(withExtra->size(), 0.f);
 				for (const auto& e : extraCost)
 					if (e.first >= 0 && (std::size_t)e.first < withExtra->size() && (*withExtra)[(std::size_t)e.first] != Inf)
+					{
 						(*withExtra)[(std::size_t)e.first] += e.second;
+						extraCell[(std::size_t)e.first] += (std::max)(e.second, 0.f);
+					}
 				buildCost = withExtra;
+				buildVia.assign(withExtra->size(), 0.f);
+			}
+			else
+			{
+				extraCell.clear(); buildVia.clear();
 			}
 			const std::vector<float>& c = *buildCost;
 			const std::size_t n = m.CellCount();
@@ -275,6 +291,8 @@ namespace FlowPath
 		{
 			dist.swap(final_);
 			owner.swap(buildOwner);
+			viaExtra.swap(buildVia);
+			buildVia = std::vector<float>(); extraCell = std::vector<float>();
 			if (kind == FieldKind::Nearest) { seedIds.swap(buildIds); seedStart.swap(buildStart); seedFree.swap(buildFree); }
 			// free the build memory
 			final_ = std::vector<float>(); work = std::vector<float>(); buildOwner = std::vector<int>();
@@ -356,6 +374,7 @@ namespace FlowPath
 		// falling while the object gets on, even where the way round is no closer to the destination).
 		float routeLeft = Inf;
 		std::uint32_t routeBuild = 0; // which build of the way round gave routeLeft (its costs change now and then)
+		float routeCrowdCost = 0.f; // the crowd's extra cost along that way (small if it goes round the crowd)
 		// A really clear path: it exists and it leads to the destination itself.
 		bool Clear() const { return reachable && !targetBlocked; }
 	};

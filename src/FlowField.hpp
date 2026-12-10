@@ -144,8 +144,8 @@ namespace FlowPath
 		// ---- Personal space that gives way ----
 		// An object with a smaller minimum personal space (Agent.rMin) keeps its full space while it gets on, and
 		// squeezes towards the minimum while it is stuck: it has hardly moved for stuckTicks frames and still
-		// overlaps another object (so it only gets as small as the crowd presses it). So a crowd blocking a narrow way packs tighter and lets the others through, and objects
-		// arriving at a packed group can come closer. Squeezing takes squeezeTicks frames, growing back (once free
+		// overlaps another object (so it only gets as small as the crowd presses it). So a crowd blocking a narrow
+		// way packs tighter and lets the others through, and objects arriving at a packed group can come closer. Squeezing takes squeezeTicks frames, growing back (once free
 		// again) growTicks, so the spacing changes slowly instead of jumping back and forth.
 		int stuckTicks = 30, squeezeTicks = 20, growTicks = 120;
 		// Call every frame after crowd.Rebuild(): sets each object's personal space (Agent.r) for this frame. Calling
@@ -193,7 +193,7 @@ namespace FlowPath
 		{
 			const std::size_t n = crowd.agents.size();
 			std::vector<char> core(n, 0), settled(n, 0);
-			std::vector<float> dist(n, Inf);
+			std::vector<float> dist(n, Inf), joinDist(n, Inf);
 			float smallest = Inf, farthest = 0.f;
 			for (std::size_t i = 0; i < n; ++i)
 			{
@@ -217,14 +217,28 @@ namespace FlowPath
 					w.best = left;
 				else
 					w.plain = (std::min)(w.plain, s.distance);
-				w.route = route; w.build = s.routeBuild;
+				// A way round the crowd has just opened up (its way crosses less than half the crowd the plain path
+				// does): it can get on again, so measure afresh
+				const bool otherWay = route && s.routeCrowdCost <= 3.f * 2.f * crowdCost;
+				if (otherWay && !w.other) { w.since = tick; w.best = left; }
+				w.route = route; w.build = s.routeBuild; w.other = otherWay;
+				// While it stood still because it had arrived, it was not trying to get closer: that time does not count
+				if (w.reachedAt != 0 && w.reachedAt + 1 == tick && w.seen + 1 == tick) ++w.since;
 				w.seen = tick;
 				settled[i] = tick - w.since >= settleTicks ? 1 : 0;
 				core[i] = s.distance <= distance ? 1 : 0;
+				// One that has a way round the crowd (another entrance) takes it instead of queueing behind it
+				joinDist[i] = (otherWay && !settled[i] && !core[i]) ? Inf : s.distance;
 				smallest = (std::min)(smallest, a.pathR);
 				farthest = (std::max)(farthest, s.distance);
 			}
-			if (smallest == Inf || farthest <= distance) { RecordCrowd(bx, by, targetId, core, dist); return core; } // (nobody can get there, or everybody is)
+			if (smallest == Inf || farthest <= distance) // (nobody can get there, or everybody is)
+			{
+				RecordCrowd(bx, by, targetId, core, dist);
+				for (std::size_t i = 0; i < n; ++i)
+					if (core[i]) crowdWait[((std::uint64_t)(std::uint32_t)targetId << 32) | (std::uint32_t)crowd.agents[i].id].reachedAt = tick;
+				return core;
+			}
 			// The room within a path distance: how many cells the smallest of them can stand in, per half cell of
 			// distance (added up, so cells[b] counts the cells up to b half cells away)
 			const float bin = map.cellSize * 0.5f;
@@ -245,11 +259,41 @@ namespace FlowPath
 			}
 			for (std::size_t b = 1; b < cells.size(); ++b) cells[b] += cells[b - 1];
 			const float cellArea = map.cellSize * map.cellSize;
-			std::vector<char> reached = crowd.ReachedByPackedClump(core, dist, [&](float d) {
+			const auto areaWithin = [&](float d) {
 				const float b = d / bin;
 				return b >= 0.f ? (float)cells[(std::size_t)(std::min)(b, (float)(cells.size() - 1))] * cellArea : 0.f;
-			}, &settled);
-			RecordCrowd(bx, by, targetId, reached, dist);
+			};
+			std::vector<char> waiting;
+			std::vector<char> reached = crowd.ReachedByPackedClump(core, joinDist, areaWithin, &settled, 1.15f, &waiting);
+			// Others queue behind the clump: the ones in front that could still get closer (there is room nearer the
+			// destination than they are) move on into it, so they do not block a doorway, until they cannot get
+			// closer any more (settled)
+			bool queueing = false;
+			for (char q : waiting) queueing = queueing || q;
+			if (queueing)
+			{
+				std::vector<std::pair<float, std::size_t>> order;
+				for (std::size_t i = 0; i < n; ++i)
+					if (reached[i]) order.push_back({ dist[i], i });
+				std::sort(order.begin(), order.end());
+				float closer = 0.f;
+				std::vector<std::size_t> moveOn;
+				for (const auto& o : order)
+				{
+					const Agent& a = crowd.agents[o.second];
+					const float fp = Crowd::BodyFootprint(a);
+					if (core[o.second] && !settled[o.second] && closer + fp < Crowd::PackedShare * areaWithin(o.first))
+						moveOn.push_back(o.second);
+					closer += fp;
+				}
+				for (std::size_t i : moveOn) reached[i] = 0;
+			}
+			// The cells of the clump and of the queue cost more: the others go round them
+			std::vector<char> crowded(reached);
+			for (std::size_t i = 0; i < n && i < waiting.size(); ++i) crowded[i] = crowded[i] || waiting[i];
+			RecordCrowd(bx, by, targetId, crowded, dist);
+			for (std::size_t i = 0; i < n; ++i)
+				if (reached[i]) crowdWait[((std::uint64_t)(std::uint32_t)targetId << 32) | (std::uint32_t)crowd.agents[i].id].reachedAt = tick;
 			return reached;
 		}
 
@@ -399,7 +443,7 @@ namespace FlowPath
 		// Per (destination, crowd object): its best path distance lately (see CrowdReached)
 		struct Spacing { float squeeze = 0.f, ax = 0.f, ay = 0.f; std::uint64_t anchorTick = 0, seen = 0, stepped = ~0ull; };
 		std::unordered_map<int, Spacing> spacing; // per crowd object with a minimum personal space (UpdateSpacing)
-		struct CrowdWait { float best = Inf, plain = Inf; std::uint64_t since = 0, seen = 0; std::uint32_t build = 0; bool route = false; };
+		struct CrowdWait { float best = Inf, plain = Inf; std::uint64_t since = 0, seen = 0, reachedAt = 0; std::uint32_t build = 0; bool route = false, other = false; };
 		std::unordered_map<std::uint64_t, CrowdWait> crowdWait;
 		FieldKey lastRecorded;
 		Field* lastField = nullptr;            // the field Get() returned last (forgotten whenever a field is)
@@ -558,6 +602,8 @@ namespace FlowPath
 					{
 						around = SampleField(map, *use, ax, ay, AimAt(*use, bx, by, use->startCX, use->startCY), Approach());
 						around.routeBuild = use->builds;
+						const int here = map.Index(ClampX(map.CellX(ax)), ClampY(map.CellY(ay)));
+						around.routeCrowdCost = use->viaExtra.empty() ? 0.f : use->viaExtra[(std::size_t)here];
 					}
 				}
 			}
@@ -571,12 +617,13 @@ namespace FlowPath
 				s.vec = around.vec;
 				s.routeLeft = around.distance;
 				s.routeBuild = around.routeBuild;
+				s.routeCrowdCost = around.routeCrowdCost;
 			}
 			return s;
 		}
 
 		// ---- Paths round a crowd ----
-		// Per destination: the cells where the crowd that has arrived stands (cell index, extra cost), recorded by
+		// Per destination: the cells where the crowd that has arrived, or queues, stands (cell index, extra cost), recorded by
 		// CrowdReached every frame it is asked.
 		struct CrowdRoute { std::vector<std::pair<int, float>> cells; std::uint64_t hash = 0, tick = 0; int rangeCells = 0; };
 		std::unordered_map<std::int64_t, CrowdRoute> crowdRoutes;
@@ -624,7 +671,8 @@ namespace FlowPath
 			route.hash = h == 0 ? 1 : h;
 			route.tick = tick;
 			// The way round only matters near the crowd: beyond a few cells past it, the plain path is used
-			route.rangeCells = (int)(std::min)(farthest / map.cellSize + 8.f, 1.0e7f);
+			// Far enough to find a way round that is no longer than going through the crowd with its extra costs
+			route.rangeCells = (int)(std::min)((1.f + 2.f * crowdCost) * farthest / map.cellSize + 8.f, 1.0e7f);
 		}
 
 		// Where to aim for a destination at (x, y): the exact position when its cell is usable in this field,

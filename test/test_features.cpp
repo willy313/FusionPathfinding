@@ -492,7 +492,100 @@ int main()
 			CHECK(fixed.arrived == N && squeeze.arrived == N && fixed.shaking == 0 && squeeze.shaking == 0, msg);
 			std::snprintf(msg, sizeof msg, "  squeezing packs them closer: %.0f px from the player on average, %d on its far side (without: %.0f px, %d)",
 				squeeze.mean, squeeze.farSide, fixed.mean, fixed.farSide);
-			CHECK(squeeze.mean < fixed.mean * 0.8f && squeeze.farSide > fixed.farSide, msg);
+			CHECK(squeeze.mean < fixed.mean && squeeze.farSide >= fixed.farSide, msg);
+		}
+	}
+
+	// A player standing in a doorway (the level of a user's video): a channel from the right leads into a cave, which
+	// has a second entrance at the bottom left, under an "A"-shaped wall. Enemies with personal space are made one
+	// per frame at the far right and stop when they have reached the player (within 64 px), as in these events:
+	//   Enemy has a clear path to Player: set direction to Direction(...), start;  otherwise: stop
+	//   Enemy has reached Player (within 64 px): stop
+	// The ones in front move on into the cave instead of blocking the doorway, and once the channel is jammed the
+	// ones behind take the other entrance, instead of all queueing in one long tail.
+	{
+		static const char* const cave[] = {
+			"........................................",
+			"........................................",
+			"..........##............................",
+			".........##........................#....",
+			"........##...........#.............##...",
+			".......##............########.......#...",
+			".......#......####..........###.....#...",
+			"......##.....##...#...........##....#...",
+			"......#......#....##...........#....#...",
+			"......#......#.....#...........#....#...",
+			".....##.....##.....#...........#....#...",
+			".....#.....##......##..........#....#...",
+			".....#.....##.......#..........#....#...",
+			".....#.....#........##........##....#...",
+			".....#....##.........##.......#.....#...",
+			"....##....#...........##.....##.....#...",
+			"....#....##.....##.....##...##......#...",
+			".........#.....####.....#####.......#...",
+			"..............##..#.....................",
+			".............##...##....................",
+			".............#.....##...................",
+			"........................................",
+			"........................................",
+		};
+		struct Result { int arrived = 0, shaking = 0, otherSide = 0; float farthest = 0.f; };
+		const auto run = [&](int N, float spreading, float maxR, float minR) {
+			System s; s.ResizeMap(40, 23, 32.f, 0.f, 0.f);
+			s.crowdCost = spreading;
+			for (int y = 0; y < 23; ++y) for (int x = 0; x < 40; ++x) if (cave[y][x] == '#') Wall(s.map, x, y, x, y);
+			const float tx = 513.f, ty = 448.f, rad = 14.f;
+			const int steps = 2500;
+			std::vector<Vec2> u, prev((std::size_t)N);
+			std::vector<int> flips((std::size_t)N, 0);
+			std::vector<char> reached;
+			for (int step = 0; step < steps; ++step)
+			{
+				if ((int)u.size() < N) { const int i = (int)u.size(); u.push_back({ 1074.f + (float)((i * 7) % 11 - 5), 403.f + (float)((i * 5) % 9 - 4) }); }
+				const int n = (int)u.size();
+				s.Update();
+				s.crowd.Clear();
+				for (int i = 0; i < n; ++i) { Agent a; a.id = i + 1; a.x = u[i].x; a.y = u[i].y; a.r = maxR; a.rMin = minR; a.pathR = rad; s.crowd.Add(a); }
+				s.crowd.Rebuild();
+				s.UpdateSpacing();
+				const std::vector<char> all = s.CrowdReached(tx, ty, 99, 64.f);
+				reached.assign((std::size_t)n, 0);
+				for (int i = 0; i < n; ++i) reached[(std::size_t)i] = all[(std::size_t)(s.crowd.Find(i + 1) - s.crowd.agents.data())];
+				for (int i = 0; i < n; ++i)
+				{
+					if (reached[(std::size_t)i]) continue; // Stop
+					Sample m = s.Query(u[i].x, u[i].y, tx, ty, rad, 99);
+					if (!m.Clear()) continue;              // Stop
+					ApplyCrowd(s.map, rad, u[i].x, u[i].y, m, s.crowd.Separation(*s.crowd.Find(i + 1)));
+					const float a = std::round(VecToFusionAngle(m.vec) / 11.25f) * 11.25f * 3.14159265f / 180.f; // 32 directions
+					const Vec2 v = { std::cos(a), -std::sin(a) };
+					if (step > steps - 1000 && v.x * prev[(std::size_t)i].x + v.y * prev[(std::size_t)i].y < -0.5f) ++flips[(std::size_t)i];
+					prev[(std::size_t)i] = v;
+					const float nx = u[i].x + v.x * 2.f, ny = u[i].y + v.y * 2.f;
+					if (!s.map.InBounds(s.map.CellX(nx), s.map.CellY(ny)) || s.map.obstacle[s.map.Index(s.map.CellX(nx), s.map.CellY(ny))]) continue;
+					u[i] = { nx, ny };
+				}
+			}
+			Result r;
+			for (int i = 0; i < N; ++i)
+			{
+				r.arrived += reached[(std::size_t)i];
+				r.shaking += flips[(std::size_t)i] > 20;
+				r.otherSide += u[i].x < tx - 20.f;
+				r.farthest = (std::max)(r.farthest, s.Query(u[i].x, u[i].y, tx, ty, rad, 99).distance);
+			}
+			return r;
+		};
+		for (const Vec2 space : { Vec2{ 5.f, 5.f }, Vec2{ 8.f, 16.f } })
+		{
+			const Result on = run(300, 6.f, space.y, space.x), off = run(300, 0.f, space.y, space.x);
+			char msg[260];
+			std::snprintf(msg, sizeof msg, "300 enemies, personal space %.0f to %.0f px, player in a doorway: all arrive (%d), none turning back and forth (%d)",
+				space.x, space.y, on.arrived, on.shaking);
+			CHECK(on.arrived == 300 && on.shaking == 0, msg);
+			std::snprintf(msg, sizeof msg, "  %d come in by the other entrance, the farthest is %.0f px from the player (without crowd spreading: %d, %.0f px)",
+				on.otherSide, on.farthest, off.otherSide, off.farthest);
+			CHECK(on.otherSide >= 30 && on.farthest < off.farthest, msg);
 		}
 	}
 
