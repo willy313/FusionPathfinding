@@ -171,10 +171,12 @@ int main()
 		System s; s.ResizeMap(50, 50, 16.f, 0.f, 0.f);
 		s.map.AddObjectCells(s.map.RectToCells(0, 0, 800, 800), +1); s.map.Refresh();
 		std::vector<DebugFill> out;
-		CollectDebugCells(s.map, true, 0.f, -1e30f, -1e30f, 1e30f, 1e30f, out);
+		CollectDebugCells(s.map, -1e30f, -1e30f, 1e30f, 1e30f, out);
+		CollectDebugReach(s.map, 20.f, Rgba{ 1, 2, 3, 4 }, 0, -1e30f, -1e30f, 1e30f, 1e30f, out);
 		CHECK(!out.empty() && out.size() < 200, "a view far larger than the map draws the map (merged rows)");
 		out.clear();
-		CollectDebugCells(s.map, true, 0.f, NaN, NaN, NaN, NaN, out);
+		CollectDebugCells(s.map, NaN, NaN, NaN, NaN, out);
+		CollectDebugReach(s.map, NaN, Rgba{ 1, 2, 3, 4 }, 0, 0.f, 0.f, 1.f, 1.f, out);
 		CHECK(out.empty(), "a view that is not a number draws nothing");
 		CollectDebugCircle(0.f, 0.f, NaN, Rgba{ 1, 2, 3, 4 }, out);
 		CollectDebugCircle(NaN, 0.f, 10.f, Rgba{ 1, 2, 3, 4 }, out);

@@ -558,28 +558,83 @@ int main()
 		CHECK(std::count(nobody.begin(), nobody.end(), (char)1) == 0, "without anybody at the destination nobody has arrived");
 	}
 	// 14b) On-screen debug drawing: obstacles become merged red rectangles, only the cells in view are drawn,
-	//      and the size layer shows the cells next to the wall that a big object cannot enter.
+	//      an object's reach is a line along the edge of the space its hotspot can go, and terrain is outlined
+	//      and labelled with its name and multiplier.
 	{
 		System s; s.ResizeMap(20, 10, 16.f, 0, 0);
 		Block(s, 5, 2, 8, 2);                 // 4 obstacle cells in one row
 		s.map.Refresh();
+		const auto isRed = [](const DebugFill& f) { return f.color.r == 220 && f.color.g == 40; };
 		std::vector<DebugFill> fills;
-		CollectDebugCells(s.map, true, 0.f, 0.f, 0.f, 319.f, 159.f, fills);
+		CollectDebugCells(s.map, 0.f, 0.f, 319.f, 159.f, fills);
 		int red = 0; DebugFill wall{};
-		for (const DebugFill& f : fills) if (f.color.r == 220 && f.color.g == 40) { ++red; wall = f; }
+		for (const DebugFill& f : fills) if (isRed(f)) { ++red; wall = f; }
 		CHECK(red == 1 && wall.x0 == 80 && wall.x1 == 144 && wall.y0 == 32 && wall.y1 == 48, "a row of obstacle cells is drawn as one rectangle at the right place");
 		fills.clear();
-		CollectDebugCells(s.map, true, 0.f, 160.f, 0.f, 319.f, 159.f, fills);
-		red = 0; for (const DebugFill& f : fills) if (f.color.r == 220 && f.color.g == 40) ++red;
+		CollectDebugCells(s.map, 160.f, 0.f, 319.f, 159.f, fills);
+		red = 0; for (const DebugFill& f : fills) if (isRed(f)) ++red;
 		CHECK(red == 0, "cells outside the view are not drawn");
+
+		// reach for radius 20: cells within 20 px of the wall are out, so the line runs round the wall two cells out
+		// (wall cells x 5..8, y 2; free cells need a centre at least 20 px from the wall: x <= 3 or >= 10, y >= 4 or y = 0)
+		const Rgba cyan{ 0, 200, 255, 255 };
 		fills.clear();
-		CollectDebugCells(s.map, false, 20.f, 0.f, 0.f, 319.f, 159.f, fills);
-		int blue = 0, redInSize = 0;
-		for (const DebugFill& f : fills) { if (f.color.r == 40 && f.color.g == 90 && f.color.b == 255) ++blue; if (f.color.r == 220 && f.color.g == 40) ++redInSize; }
-		CHECK(blue > 0 && redInSize == 0, "the size layer shows where a big object cannot go, without repeating the obstacles");
+		CollectDebugReach(s.map, 20.f, cyan, 0, 0.f, 0.f, 319.f, 159.f, fills);
+		bool allCyan = !fills.empty(), inside = true;
+		for (const DebugFill& f : fills)
+		{
+			allCyan &= SameRgba(f.color, cyan);
+			const int cx = f.x0 / 16, cy = f.y0 / 16;
+			inside &= !s.map.BlockedFor(s.map.Index(cx, cy), 20.f) && f.x1 > f.x0 && f.y1 > f.y0;
+		}
+		CHECK(allCyan && inside, "the reach line is drawn in the object's colour, inside the space it can go");
+		bool belowWall = false; // the edge under the wall: row 4 meets blocked row 3
+		for (const DebugFill& f : fills) if (f.y0 == 64 && f.y1 == 66 && f.x0 <= 96 && f.x1 >= 128) belowWall = true;
+		CHECK(belowWall, "the reach line runs along the edge of the blocked zone under the wall");
+		fills.clear();
+		CollectDebugReach(s.map, 20.f, cyan, 0, 0.f, 0.f, 319.f, 159.f, fills);
+		const std::size_t once = fills.size();
+		CHECK(once < 20, "the reach line joins neighbouring edges into a few rectangles");
+
+		// terrain: an outline with no fill, and its name and multiplier written inside
+		s.map.SetTerrain(1, TerrainArea{ 10.f * 16.f, 5.f * 16.f, 16.f * 16.f, 9.f * 16.f, 2.f, s.map.TerrainType("mud") });
+		s.map.Refresh();
+		fills.clear();
+		CollectDebugCells(s.map, 0.f, 0.f, 319.f, 159.f, fills);
+		int green = 0; bool fill = false;
+		for (const DebugFill& f : fills)
+			if (SameRgba(f.color, DebugTerrainColor))
+			{
+				++green;
+				fill |= f.x1 - f.x0 > 6 * 16 - 1 && f.y1 - f.y0 > 2; // a rectangle bigger than a line would be a fill
+			}
+		CHECK(green > 4 && !fill, "terrain is drawn as an outline with no fill");
+		bool top = false, left = false;
+		for (const DebugFill& f : fills)
+			if (SameRgba(f.color, DebugTerrainColor))
+			{
+				top |= f.y0 == 80 && f.y1 == 82 && f.x0 == 160 && f.x1 == 256;
+				left |= f.x0 == 160 && f.x1 == 162 && f.y0 == 80 && f.y1 == 144;
+			}
+		CHECK(top && left, "the terrain outline follows the edge of the area's cells");
+		CHECK(MultiplierText(2.f) == "2x" && MultiplierText(1.5f) == "1.5x" && MultiplierText(0.25f) == "0.25x" && MultiplierText(100.f) == "100x", "multipliers are written briefly");
+		const std::size_t withLabel = fills.size();
+		s.map.SetTerrain(1, TerrainArea{ 10.f * 16.f, 5.f * 16.f, 16.f * 16.f, 9.f * 16.f, 2.f, s.map.TerrainType("") });
+		s.map.Refresh();
+		fills.clear();
+		CollectDebugCells(s.map, 0.f, 0.f, 319.f, 159.f, fills);
+		CHECK(fills.size() < withLabel, "a terrain without a name is labelled with its multiplier alone");
+		s.map.SetTerrain(1, TerrainArea{ 10.f * 16.f, 5.f * 16.f, 11.f * 16.f, 6.f * 16.f, 2.f, s.map.TerrainType("mud") });
+		s.map.Refresh();
+		fills.clear();
+		CollectDebugCells(s.map, 0.f, 0.f, 319.f, 159.f, fills);
+		int greenSmall = 0; for (const DebugFill& f : fills) if (SameRgba(f.color, DebugTerrainColor)) ++greenSmall;
+		CHECK(greenSmall == 4, "an area too small for its label is only outlined");
+
 		fills.clear();
 		CollectDebugCircle(50.f, 50.f, 10.f, Rgba{ 0, 200, 255, 255 }, fills);
 		CHECK(fills.size() >= 16, "a circle is drawn as small squares");
+		CHECK(!SameRgba(DebugTypeColor(0), DebugTypeColor(1)) && SameRgba(DebugTypeColor(0), DebugTypeColor(8)), "each object type shown gets a colour of its own");
 	}
 	// 15) Performance: 512x512 grid, many movers asking for the same target.
 	{

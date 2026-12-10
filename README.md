@@ -83,8 +83,8 @@ Shows how the extension sees your scene, **drawn over the game while it runs**. 
 
 | Action | Shows |
 |---|---|
-| Show map on screen (also the property "Debug: show the map on screen") | Obstacles in solid red; slow terrain from yellow (a little slow) to red-orange (10 times as slow or more); fast terrain in green (stronger = faster); and the cell lines |
-| Show object outline on screen (object, 1/0) | What objects of that size see: **blue** = cells their hotspot cannot enter, **light blue** = the zone where paths cost extra near walls. For each instance: a **cyan circle** for its pathfinding size, a **green circle** for its personal space (if it has one), its bounding box in dark red and its hotspot as a magenta cross. Several object types can be shown at once |
+| Show map on screen (also the property "Debug: show the map on screen") | Obstacles in solid red; each terrain area outlined in green with its name and multiplier written inside (for example `MUD 2x`; just `2x` if there is no room for the name, nothing if there is no room at all); and the cell lines |
+| Show object outline on screen (object, 1/0) | Each object type shown gets a colour of its own (the first cyan, then yellow, purple, white, ...). A **line in that colour** runs along the edge of the space its hotspot can reach for its size: a gap with no line going through it is too narrow for that object. For each instance: a **circle in the same colour** for its pathfinding size, a **green circle** for its personal space (if it has one), its bounding box in dark red and its hotspot as a magenta cross. Several object types can be shown at once; where their lines would fall on the same spot they are drawn side by side |
 | Show all object outlines on screen (1/0) (also the property "Debug: show all object outlines on screen") | The same for every object type the pathfinder works with: objects that ask for a path, their targets, and objects with personal space. A type appears once the extension has worked with it |
 
 The drawing is made when Fusion draws the extension object, so objects drawn in front of it (a higher layer, or in front on the same layer) can cover it. If that happens, put the extension object on the top layer or bring it to the front.
@@ -207,7 +207,7 @@ Show these in a String or Counter object for the object you are testing:
 - `HasPath("Directional pathfinder", Fixed("Enemy"), Fixed("Player"))`: 0 means the extension sees no route (walls, or a gap too narrow for the object).
 - `ObstacleCells("Directional pathfinder")`: roughly the number of cells your walls cover. Far too many or too few points at the obstacle import.
 - `IsObstacle("Directional pathfinder", X("Enemy"), Y("Enemy"))`: 1 means the enemy's hotspot is inside an obstacle.
-- Enemy still touches walls: show its outline on screen (see Debug drawing) and check that the cyan circle covers the whole body. If not, the hotspot is probably off-centre or the image size does not match the object. Use `DirectionAt` with a larger radius for a bigger margin.
+- Enemy still touches walls: show its outline on screen (see Debug drawing) and check that its circle (cyan for the first object type shown) covers the whole body. If not, the hotspot is probably off-centre or the image size does not match the object. Use `DirectionAt` with a larger radius for a bigger margin.
 
 ## For developers
 - The core is plain C++ without Fusion: `src/PathMap.hpp` (the map), `src/PathField.hpp` (a path field: to one destination, to the nearest of several, or away from a threat), `src/Crowd.hpp` (personal space), `src/DebugPictures.hpp` (on-screen drawing data) and `src/FlowField.hpp` (ties them together). The Fusion side is `Extension.cpp` (set-up, per-frame update, on-screen drawing), `Actions.cpp`, `Conditions.cpp` and `Expressions.cpp`; `Logger.hpp` keeps the log.

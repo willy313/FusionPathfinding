@@ -1453,13 +1453,13 @@
 			},
 			{
 				"Title": "Debug: show the map on screen",
-				"Info": "Tick to draw the map over the game while it runs: obstacles in red, slow terrain in yellow to red-orange, fast terrain in green, and the cell lines. The Show map on screen action turns it on and off at any time. Objects in front of this object can cover the drawing.",
+				"Info": "Tick to draw the map over the game while it runs: obstacles in red, each terrain area outlined in green with its name and multiplier, and the cell lines. The Show map on screen action turns it on and off at any time. Objects in front of this object can cover the drawing.",
 				"Type": "Checkbox",
 				"DefaultState": false
 			},
 			{
 				"Title": "Debug: show all object outlines on screen",
-				"Info": "Tick to draw, over the game, the outline of every object the pathfinder works with (objects asking for a path, their targets, and objects with personal space): the cells too close to walls for their size, their pathfinding size (cyan circle), personal space (green circle), rectangle (dark red) and hotspot (magenta cross). The Show all object outlines on screen action turns it on and off at any time.",
+				"Info": "Tick to draw, over the game, the outline of every object the pathfinder works with (objects asking for a path, their targets, and objects with personal space): each type in a colour of its own: a line round the space its hotspot can reach for its size, its pathfinding size (a circle in the same colour), personal space (green circle), rectangle (dark red) and hotspot (magenta cross). The Show all object outlines on screen action turns it on and off at any time.",
 				"Type": "Checkbox",
 				"DefaultState": false
 			}

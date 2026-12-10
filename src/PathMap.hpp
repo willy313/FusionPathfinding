@@ -139,6 +139,24 @@ namespace FlowPath
 			const float t = 1.f - (e - radius) / radius;
 			return WallCost * t * t;
 		}
+		// The cells a terrain area covers, [cx0, cx1] x [cy0, cy1] inside the map: those whose centres are inside its
+		// rectangle, or else the cell its middle is in. False if none (outside the map, empty or not a number).
+		bool TerrainCells(const TerrainArea& z, int& cx0, int& cy0, int& cx1, int& cy1) const
+		{
+			if (!(z.x1 >= z.x0) || !(z.y1 >= z.y0) || width <= 0 || height <= 0) return false;
+			// cell cx's centre is at originX + (cx + 0.5) * cellSize
+			const float fx0 = (z.x0 - originX) / cellSize - 0.5f, fx1 = (z.x1 - originX) / cellSize - 0.5f;
+			const float fy0 = (z.y0 - originY) / cellSize - 0.5f, fy1 = (z.y1 - originY) / cellSize - 0.5f;
+			const float lo = -1.f, hiX = (float)width, hiY = (float)height; // (keeps huge numbers in range before the cast)
+			cx0 = (std::max)(0, (int)std::ceil((std::min)((std::max)(fx0, lo), hiX)));
+			cy0 = (std::max)(0, (int)std::ceil((std::min)((std::max)(fy0, lo), hiY)));
+			cx1 = (std::min)(width - 1, (int)std::ceil((std::min)((std::max)(fx1, lo), hiX)) - 1);
+			cy1 = (std::min)(height - 1, (int)std::ceil((std::min)((std::max)(fy1, lo), hiY)) - 1);
+			if (cx0 <= cx1 && cy0 <= cy1) return true;
+			// smaller than a cell, or between cell centres: the cell its middle is in
+			cx0 = cx1 = CellX(0.5f * (z.x0 + z.x1)); cy0 = cy1 = CellY(0.5f * (z.y0 + z.y1));
+			return InBounds(cx0, cy0);
+		}
 		// The terrain's cost multiplier (1 = no terrain) and number (0 = none) of a cell.
 		float TerrainCostFor(int idx) const { return terrainCost.empty() ? 1.f : terrainCost[idx]; }
 		int TerrainTypeFor(int idx) const { return terrainType.empty() ? 0 : terrainType[idx]; }
@@ -363,19 +381,10 @@ namespace FlowPath
 				if (!(z.x1 >= z.x0) || !(z.y1 >= z.y0)) continue; // empty, or not a number
 				const auto paint = [&](int cx, int cy) { const int i = Index(cx, cy); cost[(std::size_t)i] = z.multiplier; type[(std::size_t)i] = (std::uint16_t)z.type; };
 				// cells whose centres are inside: cell cx's centre is at originX + (cx + 0.5) * cellSize
-				const float fx0 = (z.x0 - originX) / cellSize - 0.5f, fx1 = (z.x1 - originX) / cellSize - 0.5f;
-				const float fy0 = (z.y0 - originY) / cellSize - 0.5f, fy1 = (z.y1 - originY) / cellSize - 0.5f;
-				const float lo = -1.f, hiX = (float)width, hiY = (float)height; // (keeps huge numbers in range before the cast)
-				const int cx0 = (int)std::ceil((std::min)((std::max)(fx0, lo), hiX)), cy0 = (int)std::ceil((std::min)((std::max)(fy0, lo), hiY));
-				int cx1 = (int)std::ceil((std::min)((std::max)(fx1, lo), hiX)) - 1, cy1 = (int)std::ceil((std::min)((std::max)(fy1, lo), hiY)) - 1;
-				bool any = false;
-				for (int cy = (std::max)(cy0, 0); cy <= (std::min)(cy1, height - 1); ++cy)
-					for (int cx = (std::max)(cx0, 0); cx <= (std::min)(cx1, width - 1); ++cx) { paint(cx, cy); any = true; }
-				if (!any) // smaller than a cell, or between cell centres: the cell its middle is in
-				{
-					const int cx = CellX(0.5f * (z.x0 + z.x1)), cy = CellY(0.5f * (z.y0 + z.y1));
-					if (InBounds(cx, cy)) paint(cx, cy);
-				}
+				int cx0, cy0, cx1, cy1;
+				if (TerrainCells(z, cx0, cy0, cx1, cy1))
+					for (int cy = cy0; cy <= cy1; ++cy)
+						for (int cx = cx0; cx <= cx1; ++cx) paint(cx, cy);
 			}
 			if (cost == terrainCost && type == terrainType) return false;
 			terrainCost.swap(cost); terrainType.swap(type);

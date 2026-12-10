@@ -461,10 +461,11 @@ void Extension::DebugDraw()
 	fills.clear();
 	const float vx0 = (float)wx, vy0 = (float)wy, vx1 = (float)(wx + ww), vy1 = (float)(wy + wh);
 	if (debugShowMap)
-		FlowPath::CollectDebugCells(sys.map, true, 0.f, vx0, vy0, vx1, vy1, fills);
+		FlowPath::CollectDebugCells(sys.map, vx0, vy0, vx1, vy1, fills);
 
-	// Each shown object type: cells too close to walls for its size, then per instance its pathfinding size (cyan),
-	// personal space (green), rectangle (dark red) and hotspot (magenta cross).
+	// Each shown object type, in a colour of its own: a line round the space its hotspot can reach for its size, and
+	// per instance its pathfinding size (a circle in the same colour), personal space (green), rectangle (dark red)
+	// and hotspot (magenta cross).
 	// The chosen object types, and with "all object outlines" every type the pathfinder works with
 	std::vector<short> shown(debugObjects);
 	if (debugShowAll)
@@ -473,8 +474,10 @@ void Extension::DebugDraw()
 		for (const short oil : debugSeenTypes) add(oil);
 		for (const AvoidGroup& g : avoidGroups) add(g.oil);
 	}
-	for (const short oil : shown)
+	for (std::size_t n = 0; n < shown.size(); ++n)
 	{
+		const short oil = shown[n];
+		const FlowPath::Rgba color = FlowPath::DebugTypeColor(n);
 		std::vector<HeaderObject*> objects;
 		float radius = 0.f;
 		for (auto pObj : DarkEdif::ObjectIterator(rhPtr, oil, DarkEdif::Selection::All))
@@ -488,14 +491,14 @@ void Extension::DebugDraw()
 			radius = (std::max)(radius, PathRadius(ho, sizePercent));
 		}
 		if (radius > 0.f)
-			FlowPath::CollectDebugCells(sys.map, false, radius, vx0, vy0, vx1, vy1, fills);
+			FlowPath::CollectDebugReach(sys.map, radius, color, (int)n, vx0, vy0, vx1, vy1, fills);
 		for (HeaderObject* const ho : objects)
 		{
 			const float x = (float)ho->get_X(), y = (float)ho->get_Y();
 			float left, top, right, bottom;
 			if (ObjectRect(rhPtr, ho, left, top, right, bottom))
 				FlowPath::CollectDebugOutline(left, top, right, bottom, FlowPath::Rgba{ 160, 0, 0, 255 }, fills);
-			FlowPath::CollectDebugCircle(x, y, PathRadius(ho, sizePercent), FlowPath::Rgba{ 0, 200, 255, 255 }, fills);
+			FlowPath::CollectDebugCircle(x, y, PathRadius(ho, sizePercent), color, fills);
 			if (const FlowPath::Agent* agent = sys.crowd.Find(ho->GetFixedValue()))
 				FlowPath::CollectDebugCircle(agent->x, agent->y, agent->r, FlowPath::Rgba{ 60, 220, 60, 255 }, fills);
 			const FlowPath::Rgba cross{ 255, 0, 255, 255 };
