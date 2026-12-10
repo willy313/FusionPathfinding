@@ -692,6 +692,36 @@ int main()
 		CHECK(!deep.Clear(), "a target deep in a gap too narrow for the mover still has no clear path");
 	}
 
+	// ---- Destination precision next to a wall: the path must not lead round to the wall's other side ---------------
+	// (Found in a game: with precision 4 the player in a corner above a wall was grouped into a block whose middle was
+	// in the wall, nearer its underside, so every enemy, even those above it, was led round underneath.)
+	{
+		int under = 0, tried = 0;
+		for (int prec : { 4, 6 })
+			for (int shift = 0; shift < 8; ++shift)
+			{
+				System s; s.ResizeMap(80, 45, 16.f, 0.f, 0.f); s.precision = prec;
+				const int wr = 20 + shift;
+				Wall(s.map, 35 + shift, 3, 36 + shift, 44);   // a vertical wall
+				Wall(s.map, 10, wr, 67, wr + 1);              // and a horizontal one crossing it
+				const float px = (37 + shift) * 16.f + 16.f, py = wr * 16.f - 16.f; // the player in the corner above
+				float x = 1100.f, y = 80.f;
+				bool wentUnder = false;
+				for (int i = 0; i < 1500; ++i)
+				{
+					s.Update();
+					const Sample m = s.Query(x, y, px, py, 11.3f, 1);
+					if (!m.reachable) break;
+					x += m.vec.x * 2.f; y += m.vec.y * 2.f;
+					wentUnder = wentUnder || y > (wr + 2) * 16.f;
+					if (std::hypot(x - px, y - py) < 30.f) break;
+				}
+				++tried; under += wentUnder;
+			}
+		printf("      precision 4 and 6, player in a corner above a wall: led round underneath in %d of %d placements\n", under, tried);
+		CHECK(under == 0, "with destination precision, a target against a wall is approached from its own side");
+	}
+
 	// ---- A target standing on top of a wall, in a cell the wall only clips ---------------------------------------
 	// (Found in a game: the player stood on a wall, its hotspot a few pixels above it but in a cell the wall touches,
 	// so counted as wall. The free cell found next to it was not the nearest one, but one two columns over, just out of

@@ -585,13 +585,29 @@ namespace FlowPath
 		int ClampY(int cy) const { return (std::min)((std::max)(cy, 0), map.height - 1); }
 		// Destination precision: the middle cell of the block of cells holding c
 		int Snap(int c, int size) const { const int p = Precision(); return p > 1 ? (std::min)(c / p * p + p / 2, size - 1) : c; }
+		// The cell a destination in cell (cx, cy) is grouped into (see Snap), for a mover of this radius: the middle of
+		// its block, unless a wall is in the way. Next to a wall the middle of the block can be in the wall, or on its
+		// other side, and the path would then lead round to that side: there the destination keeps its own cell.
+		void SnapCell(int& cx, int& cy, float radius) const
+		{
+			const int sx = Snap(cx, map.width), sy = Snap(cy, map.height);
+			if (sx == cx && sy == cy) return;
+			const auto blocked = [&](int i) { return map.BlockedFor(i, radius); };
+			if (blocked(map.Index(cx, cy)) || blocked(map.Index(sx, sy)) ||
+				!LineIsClear(map, map.CenterX(cx), map.CenterY(cy), map.CenterX(sx), map.CenterY(sy), blocked))
+				return;
+			cx = sx; cy = sy;
+		}
+		// The radius a size class stands for (see SizeClass)
+		float ClassRadius(int cls) const { return (float)cls * (std::max)(4.f, map.cellSize * 0.5f); }
 
 		// The cell a field for a destination at (x, y) grows from: the destination's cell, grouped into blocks by
 		// destination precision, and (for a target object with "update every N frames") the cell it was in up to N
 		// frames ago.
 		FieldKey SingleKey(float x, float y, int cls, int targetId)
 		{
-			int cx = Snap(ClampX(map.CellX(x)), map.width), cy = Snap(ClampY(map.CellY(y)), map.height);
+			int cx = ClampX(map.CellX(x)), cy = ClampY(map.CellY(y));
+			SnapCell(cx, cy, ClassRadius(cls));
 			if (targetId != NoTarget && followEvery > 1)
 			{
 				const std::uint64_t id = ((std::uint64_t)(std::uint32_t)targetId << 32) | (std::uint32_t)cls;
@@ -891,8 +907,9 @@ namespace FlowPath
 			{
 				if (std::isnan(t.x) || std::isnan(t.y)) continue;
 				Seed sd;
-				sd.cx = Snap(ClampX(map.CellX(t.x)), map.width);
-				sd.cy = Snap(ClampY(map.CellY(t.y)), map.height);
+				sd.cx = ClampX(map.CellX(t.x));
+				sd.cy = ClampY(map.CellY(t.y));
+				SnapCell(sd.cx, sd.cy, f.radius);
 				sd.id = t.id;
 				seeds.push_back(sd);
 			}
