@@ -363,7 +363,8 @@ float Extension::FleeDirection(int fixedA, int fixedThreat, int safeDistance, fl
 
 // ---- Objects told to flee ("Make object flee from object") -----------------------------------------------------------
 // The object runs from every instance of the threat object at once, so it never runs from one into another. It stops
-// fleeing once it is the safe distance away from all of them by path, or when no threat is left.
+// fleeing once it is the safe distance away from all of them by path. When the threats are gone (destroyed), it keeps
+// fleeing from where they last were, until it is that far from there too (or "Stop fleeing" is used).
 
 bool Extension::StillFleeing(int fixedValue, float x, float y, float radius, FlowPath::Sample* answer)
 {
@@ -371,11 +372,23 @@ bool Extension::StillFleeing(int fixedValue, float x, float y, float radius, Flo
 	if (it == fleeing.end())
 		return false;
 	const FleeState& f = it->second;
-	const std::vector<FlowPath::Target>* const threats = InstancesOfList(f.threatList);
-	const FlowPath::Sample s = threats
+	const std::vector<FlowPath::Target>* threats = InstancesOfList(f.threatList);
+	if (threats)
+	{
+		LastThreats& last = lastThreats[f.threatList];
+		if (!threats->empty())
+		{
+			if (last.tick != sys.tick || last.targets.size() != threats->size())
+				last.targets = *threats; // (once per frame)
+			last.tick = sys.tick;
+		}
+		else if (!last.targets.empty())
+			threats = &last.targets; // all gone: keep fleeing from where they were
+	}
+	const FlowPath::Sample s = (threats && !threats->empty())
 		? sys.QueryFleeMany(x, y, radius, 0x20000 + f.threatList, *threats, f.safeDistance, f.stretch)
 		: FlowPath::Sample();
-	if (!threats || s.safe)
+	if (!threats || threats->empty() || s.safe)
 	{
 		fleeing.erase(it); // safe: fleeing is over
 		return false;

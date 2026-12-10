@@ -153,8 +153,8 @@ The easy way is the action **Make object flee from object** (menu: Pathfinders) 
 ```
 
 - **All instances of the threat count:** an enemy runs from every grenade at once, so it never runs from one into another. Grenades thrown later count too.
-- **Fleeing ends by itself** once the object is the safe distance away from all of them by path, or when no threat is left (the grenades exploded). **Stop object fleeing** ends it at once. Doing the action again while the object flees only updates the settings.
-- **Safe distance** (pixels, by path): 0 = keep running as far away as possible, until the threat is gone or Stop is used. Places the threat cannot reach at all count as safe.
+- **Fleeing ends by itself** once the object is the safe distance away from all of them by path. When the threats are gone (a mine that disappeared, a grenade that exploded), it keeps fleeing from where they last were, until it is that far from there too. **Stop object fleeing** ends it at once. A safe distance larger than the map means fleeing only ends with Stop. Doing the action again while the object flees only updates the settings.
+- **Safe distance** (pixels, by path): 0 = keep running as far away as possible, until Stop is used. Places the threat cannot reach at all count as safe.
 - **Stretch** (1 to 10): how willing the object is to slip past the threat to reach better escape routes. 1 = straight away from it, even into a corner; 1.5 to 2 = breaks out sideways. Different enemies can use different values, for example an alterable value.
 - Personal space applies to fleeing objects too.
 - Cost: about one and a half to three normal paths, shared by every object of the same size fleeing from the same threat with the same settings. The fleeing state is forgotten when the object is destroyed or the frame ends.

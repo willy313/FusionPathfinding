@@ -117,7 +117,11 @@ public:
 	// Objects told to flee ("Make object flee from object"): Fixed value -> what from, and how
 	struct FleeState { short threatList; float safeDistance; float stretch; };
 	std::unordered_map<int, FleeState> fleeing;
-	// Whether the object is still fleeing (it stops once safe, or when no threat is left), with the answer for it.
+	// Per threat object: where its instances were when last seen, so objects keep fleeing from that spot after the
+	// threat is gone (a mine that disappeared, a grenade that exploded)
+	struct LastThreats { std::uint64_t tick = 0; std::vector<FlowPath::Target> targets; };
+	std::unordered_map<short, LastThreats> lastThreats;
+	// Whether the object is still fleeing (it stops once safe), with the answer for it.
 	bool StillFleeing(int fixedValue, float x, float y, float radius, FlowPath::Sample* answer);
 	FlowPath::Sample AskNearest(int fixedA, int fixedAnyTarget, float& ax, float& ay, float& aRadius, int* currentDirection, int* nearestId);
 

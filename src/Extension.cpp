@@ -148,6 +148,13 @@ void Extension::ForgetDestroyedObjects()
 		sys.map.RemoveArea(key);
 	for (auto it = fleeing.begin(); it != fleeing.end();)
 		it = Runtime.RunObjPtrFromFixed(it->first) ? std::next(it) : fleeing.erase(it);
+	// last known threat positions nobody flees from any more
+	for (auto it = lastThreats.begin(); it != lastThreats.end();)
+	{
+		const short list = it->first;
+		const bool used = std::any_of(fleeing.begin(), fleeing.end(), [list](const auto& f) { return f.second.threatList == list; });
+		it = used ? std::next(it) : lastThreats.erase(it);
+	}
 #endif
 }
 
