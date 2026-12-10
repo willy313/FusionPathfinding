@@ -295,6 +295,40 @@ int main()
 		f = s.QueryFleeMany(600.f, 330.f, 8.f, 3, grenades, 400.f, 1.2f);
 		CHECK(f.reachable && f.vec.x > 0.3f, "a threat that moved is followed");
 
+		// A flee route that turns sharply around the end of a thin wall: a round body that stops when it touches a wall
+		// (like a Fusion sprite) must get round it and come to rest at the best spot, without turning back and forth
+		for (float stretch : { 1.f, 1.2f, 2.f }) for (float rad : { 6.f, 11.3f })
+		{
+			System h; h.ResizeMap(40, 22, 16.f, 0.f, 0.f);
+			Wall(h.map, 8, 4, 16, 4); Wall(h.map, 16, 4, 16, 18);
+			const std::vector<Target> mine = { { 7, 290.f, 150.f } };
+			float x = 250.f, y = 40.f; int stalled = 0, turns = 0; bool rest = false; Vec2 prev;
+			for (int i = 0; i < 1500 && !rest; ++i)
+			{
+				const Sample m = h.QueryFleeMany(x, y, rad, 1, mine, 1000.f, stretch);
+				if (m.atTarget) { rest = true; break; }
+				const float a = VecToFusionAngle(m.vec) * 3.14159265f / 180.f; // (32 directions are close enough here)
+				const Vec2 v = { std::cos(a), -std::sin(a) };
+				if (v.x * prev.x + v.y * prev.y < -0.3f) ++turns;
+				prev = v;
+				const float nx = x + v.x * 2.f, ny = y + v.y * 2.f;
+				bool hit = false;
+				for (int cy2 = h.map.CellY(ny) - 2; cy2 <= h.map.CellY(ny) + 2; ++cy2)
+					for (int cx2 = h.map.CellX(nx) - 2; cx2 <= h.map.CellX(nx) + 2; ++cx2)
+					{
+						if (!h.map.InBounds(cx2, cy2) || !h.map.obstacle[h.map.Index(cx2, cy2)]) continue;
+						const float ex = (std::max)((std::max)(cx2 * 16.f - nx, nx - (cx2 + 1) * 16.f), 0.f);
+						const float ey = (std::max)((std::max)(cy2 * 16.f - ny, ny - (cy2 + 1) * 16.f), 0.f);
+						hit |= std::sqrt(ex * ex + ey * ey) < rad * 0.9f;
+					}
+				if (hit) { ++stalled; continue; }
+				x = nx; y = ny;
+			}
+			char msg[160];
+			std::snprintf(msg, sizeof msg, "stretch %.1f, radius %.0f: fleeing round the end of a thin wall comes to rest (stalled %d, turned back %d times)", stretch, rad, stalled, turns);
+			CHECK(rest && stalled < 20 && turns < 5 && y > 64.f, msg);
+		}
+
 		// Seeing an object: like line of sight, but an object pressed against a wall still sees and is seen
 		System v; v.ResizeMap(40, 30, 16.f, 0.f, 0.f);
 		Wall(v.map, 20, 0, 20, 25);

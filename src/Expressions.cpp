@@ -363,7 +363,8 @@ float Extension::FleeDirection(int fixedA, int fixedThreat, int safeDistance, fl
 
 // ---- Objects told to flee ("Make object flee from object") -----------------------------------------------------------
 // The object runs from every instance of the threat object at once, so it never runs from one into another. It stops
-// fleeing once it is the safe distance away from all of them by path. When the threats are gone (destroyed), it keeps
+// fleeing once it is the safe distance away from all of them by path, or has reached the best spot it can (the
+// farthest it can get, or a corner it cannot leave), so it never stands pushing into a wall. When the threats are gone (destroyed), it keeps
 // fleeing from where they last were, until it is that far from there too (or "Stop fleeing" is used).
 
 bool Extension::StillFleeing(int fixedValue, float x, float y, float radius, FlowPath::Sample* answer)
@@ -388,9 +389,9 @@ bool Extension::StillFleeing(int fixedValue, float x, float y, float radius, Flo
 	const FlowPath::Sample s = (threats && !threats->empty())
 		? sys.QueryFleeMany(x, y, radius, 0x20000 + f.threatList, *threats, f.safeDistance, f.stretch)
 		: FlowPath::Sample();
-	if (!threats || threats->empty() || s.safe)
+	if (!threats || threats->empty() || s.safe || s.atTarget)
 	{
-		fleeing.erase(it); // safe: fleeing is over
+		fleeing.erase(it); // safe, or at the best spot it can reach: fleeing is over
 		return false;
 	}
 	if (answer)

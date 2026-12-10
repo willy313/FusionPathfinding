@@ -510,7 +510,16 @@ namespace FlowPath
 			if (!fl) return Sample();
 			Sample s = SampleField(map, *fl, ax, ay, Aim());
 			s.distance = fromThreat.distance;
-			s.atTarget = s.reachable && s.vec.x == 0.f && s.vec.y == 0.f; // nowhere better to go: cornered, or settled
+			if (!s.reachable) return s;
+			if ((s.vec.x == 0.f && s.vec.y == 0.f) || AtBestSpot(*fl, ax, ay))
+			{
+				// Nowhere better to go (the farthest spot it can reach, or cornered): arrived. Without this the object
+				// would keep pushing into the edge of the map or a wall there, or turn back and forth around the spot.
+				s.vec = Vec2(); s.atTarget = true;
+				return s;
+			}
+			// A flee route often turns sharply around the end of a wall; keep the object from cutting into it.
+			ApplyWallGuard(map, snapped, ax, ay, s);
 			return s;
 		}
 
@@ -546,6 +555,26 @@ namespace FlowPath
 			}
 			flee.SetSeeds(std::move(seeds));
 			flee.sourceBuilds = threat.builds;
+		}
+
+		// Whether no cell within two cells of (x, y), reachable in a straight line, leads lower on the flee field.
+		bool AtBestSpot(const Field& f, float x, float y) const
+		{
+			int cx = ClampX(map.CellX(x)), cy = ClampY(map.CellY(y));
+			if (!f.Usable(map.Index(cx, cy)) && !NearestUsableCell(map, f, cx, cy)) return false;
+			const float here = f.dist[map.Index(cx, cy)];
+			const auto blocked = [&f](int i) { return f.BlockedAt(i); };
+			for (int dy = -2; dy <= 2; ++dy)
+				for (int dx = -2; dx <= 2; ++dx)
+				{
+					const int nx = cx + dx, ny = cy + dy;
+					if ((dx == 0 && dy == 0) || !map.InBounds(nx, ny)) continue;
+					const int j = map.Index(nx, ny);
+					if (f.Usable(j) && f.dist[j] < here - 0.05f &&
+						LineIsClear(map, map.CenterX(cx), map.CenterY(cy), map.CenterX(nx), map.CenterY(ny), blocked))
+						return false;
+				}
+			return true;
 		}
 
 		// Forgets the least recently used field (never `keep`). Returns false if there was nothing to forget.
