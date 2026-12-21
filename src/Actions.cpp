@@ -34,6 +34,7 @@ void Extension::NewMap(int width, int height, int cellSize, int originX, int ori
 	sys.ResizeMap(width, height, (float)cellSize, (float)originX, (float)originY);
 	WarnMapSize(width, height, cellSize, action);
 	objectObstacles.clear();
+	maskObstacles.clear();
 	backdropLayers.clear();
 	laterRefreshes.clear();
 }
@@ -102,6 +103,15 @@ void Extension::ApplyObjectObstacles(bool add)
 		if (!add)
 			continue;
 
+		// An object that gives its own collision mask (other extensions, such as tile maps): only its solid pixels
+		FlowPath::MaskView mask;
+		float maskLeft, maskTop;
+		if (ReadObjectMask(ho, mask, maskLeft, maskTop))
+		{
+			FlowPath::UpdateMaskObstacle(sys.map, maskObstacles[fixedValue], mask, maskLeft, maskTop);
+			continue;
+		}
+		// Any other object: its rectangle
 		float left, top, right, bottom;
 		if (!ObjectRect(rhPtr, ho, left, top, right, bottom))
 		{
@@ -126,10 +136,104 @@ void Extension::ApplyObjectObstacles(bool add)
 void Extension::ForgetObjectObstacle(int fixedValue)
 {
 	const auto it = objectObstacles.find(fixedValue);
-	if (it == objectObstacles.end())
-		return;
-	sys.map.AddObjectCells(it->second.cells, -1);
-	objectObstacles.erase(it);
+	if (it != objectObstacles.end())
+	{
+		sys.map.AddObjectCells(it->second.cells, -1);
+		objectObstacles.erase(it);
+	}
+	const auto m = maskObstacles.find(fixedValue);
+	if (m != maskObstacles.end())
+	{
+		FlowPath::ForgetMaskObstacle(sys.map, m->second);
+		maskObstacles.erase(m);
+	}
+}
+
+#ifdef _WIN32
+// This extension's own HandleRunObject, as DarkEdif exports it to Fusion (Lib/Shared/Edif.General.cpp)
+REFLAG FusionAPI HandleRunObject(RUNDATA* rdPtr);
+
+// Fusion keeps a table of the functions of every extension in the application, one entry per extension; an
+// extension object's type (hoType) is KPX_BASE + its extension's place in that table. The entry of an object's
+// extension, for a guess of the entry size (null if the object is not an extension).
+static const kpj* ExtensionEntry(RunHeader* rh, HeaderObject* ho, int entrySize)
+{
+	if (entrySize <= 0 || !ho || ho->hoType < KPX_BASE || !rh->rh4.rh4KpxJumps)
+		return nullptr;
+	return (const kpj*)((const char*)rh->rh4.rh4KpxJumps + (std::size_t)(ho->hoType - KPX_BASE) * (std::size_t)entrySize);
+}
+
+// Whether the entry is this extension's own (if the guess was wrong, reading it may fail: that counts as no)
+static bool EntryIsOurs(const kpj* entry)
+{
+	__try { return entry && (const void*)entry->HandleRunObject == (const void*)&HandleRunObject; }
+	__except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+// Asks an extension for its collision mask (flags 0: the mask for obstacles). Null if it has none, or the call fails.
+static sMask* AskCollisionMask(const kpj* entry, HeaderObject* ho)
+{
+	__try { return entry->GetRunObjectCollisionMask ? entry->GetRunObjectCollisionMask(ho, 0) : nullptr; }
+	__except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
+}
+
+// The collision mask an object gives, if it is an extension that gives one, and the frame position of the mask's
+// top-left pixel. The size of an entry in Fusion's table of extension functions is checked once, by finding this
+// extension's own entry; if it cannot be found, no masks are read and objects are added by their rectangle.
+bool Extension::ReadObjectMask(HeaderObject* ho, FlowPath::MaskView& mask, float& left, float& top)
+{
+	if (!ho || ho->hoType < KPX_BASE || ho == rdPtr->get_rHo())
+		return false;
+	if (maskTableStride < 0)
+	{
+		maskTableStride = 0;
+		HeaderObject* const self = rdPtr->get_rHo();
+		for (const int size : { (int)sizeof(kpj), (int)KPJ_SIZE })
+			if (EntryIsOurs(ExtensionEntry(rhPtr, self, size)))
+			{
+				maskTableStride = size;
+				break;
+			}
+		if (maskTableStride == 0)
+			FlowLog::Warn("MaskTable", "Add obstacles: this version of Fusion does not let the pathfinder read other extensions' collision "
+				"masks, so they are added by their rectangle");
+	}
+	const kpj* const entry = ExtensionEntry(rhPtr, ho, maskTableStride);
+	sMask* const m = entry ? AskCollisionMask(entry, ho) : nullptr;
+	if (!m || m->mkWidth <= 0 || m->mkHeight <= 0)
+		return false;
+	mask.bits = (const std::uint8_t*)(m + 1); // (the pixels follow the header)
+	mask.width = m->mkWidth;
+	mask.height = m->mkHeight;
+	mask.rowBytes = (int)m->mkWidthBytes;
+	if (!mask.Valid())
+		return false;
+	// The mask is the object's image: its hotspot is the object's position. A mask the size of the image uses the
+	// image's hotspot, any other (a turned or resized image) its own.
+	const bool imageSize = mask.width == ho->get_ImgWidth() && mask.height == ho->get_ImgHeight();
+	left = (float)(ho->get_X() - (imageSize ? ho->get_ImgXSpot() : m->mkXSpot));
+	top = (float)(ho->get_Y() - (imageSize ? ho->get_ImgYSpot() : m->mkYSpot));
+	return true;
+}
+#endif
+
+// Reads the masks of all objects added as obstacles by their mask again, and changes the cells where they changed.
+// Run every maskUpdateEvery frames (Handle). An object that gives no mask at the moment keeps its last one.
+bool Extension::UpdateMaskObstacles()
+{
+	bool changed = false;
+#ifdef _WIN32
+	for (auto& kv : maskObstacles)
+	{
+		auto obj = Runtime.RunObjPtrFromFixed(kv.first);
+		HeaderObject* const ho = obj ? obj->get_rHo() : nullptr;
+		FlowPath::MaskView mask;
+		float left, top;
+		if (ho && ReadObjectMask(ho, mask, left, top))
+			changed |= FlowPath::UpdateMaskObstacle(sys.map, kv.second, mask, left, top);
+	}
+#endif
+	return changed;
 }
 
 // Reads Fusion's own obstacles (obstacle backdrops, quick backdrops and the like) in these cells. With clearFirst the
@@ -257,6 +361,7 @@ void Extension::RemoveAllObstacles()
 	FP_TRY
 	sys.map.ClearObstacles();
 	objectObstacles.clear();
+	maskObstacles.clear();
 	backdropLayers.clear();
 	sys.map.Refresh();
 	FP_CATCH_VOID("RemoveAllObstacles")
@@ -566,6 +671,8 @@ void Extension::SetPathfindingResolution(int cellSize)
 		if (o.cells.Valid())
 			sys.map.AddObjectCells(o.cells, +1);
 	}
+	for (auto& kv : maskObstacles)
+		FlowPath::ReapplyMaskObstacle(sys.map, kv.second);
 	const std::vector<int> layers = backdropLayers;
 	for (const int layer : layers)
 		ReadBackdrops(layer, sys.map.AllCells(), false);
@@ -645,6 +752,18 @@ void Extension::SetCrowdSpreading(int strength)
 		FlowLog::Warn("CrowdSpreading", "Crowd spreading: %d is outside 0..10, it is limited to that range", strength);
 	sys.crowdCost = (float)(std::min)((std::max)(strength, 0), 10);
 	FP_CATCH_VOID("SetCrowdSpreading")
+}
+
+// Update obstacles from other extensions every N frames (1 = every frame): how often the collision masks of objects
+// added as obstacles by their mask are checked for changes (see UpdateMaskObstacles).
+void Extension::SetMaskObstacleUpdate(int frames)
+{
+	FP_TRY
+	if (frames < 1 || frames > 600)
+		FlowLog::Warn("MaskObstacleUpdate", "Update obstacles from other extensions every N frames: %d is outside 1..600, it is limited to that range", frames);
+	maskUpdateEvery = (std::min)((std::max)(frames, 1), 600);
+	maskFramesLeft = (std::min)(maskFramesLeft, maskUpdateEvery);
+	FP_CATCH_VOID("SetMaskObstacleUpdate")
 }
 
 ///

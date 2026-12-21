@@ -53,9 +53,10 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 	LinkAction(23, SetMovingTargetUpdate);
 	LinkAction(24, SetMaxChaseDistance);
 	LinkAction(25, SetCrowdSpreading);
-	LinkAction(26, DebugShowMap);
-	LinkAction(27, DebugShowObject);
-	LinkAction(28, DebugShowAllObjects);
+	LinkAction(26, SetMaskObstacleUpdate);
+	LinkAction(27, DebugShowMap);
+	LinkAction(28, DebugShowObject);
+	LinkAction(29, DebugShowAllObjects);
 
 	LinkCondition(0, PositionIsObstacle);
 	LinkCondition(1, ObjectIsOverTerrain);
@@ -105,6 +106,7 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 	sys.followEvery = (std::min)((std::max)((int)edPtr->Props.GetPropertyNum("Update moving targets every N frames"sv), 1), 600);
 	sys.maxChaseDistance = (std::max)(0.f, edPtr->Props.GetPropertyNum("Maximum chase distance (pixels, 0 = no limit)"sv));
 	sys.crowdCost = (std::min)((std::max)(edPtr->Props.GetPropertyNum("Crowd spreading (0 = off, 1 to 10)"sv), 0.f), 10.f);
+	maskUpdateEvery = (std::min)((std::max)((int)edPtr->Props.GetPropertyNum("Update obstacles from other extensions every N frames"sv), 1), 600);
 	readBackdropsOnStart = edPtr->Props.IsPropChecked("Add backdrops as obstacles on start"sv);
 	debugShowMap = edPtr->Props.IsPropChecked("Debug: show the map on screen"sv);
 	debugShowAll = edPtr->Props.IsPropChecked("Debug: show all object outlines on screen"sv);
@@ -153,6 +155,16 @@ void Extension::ForgetDestroyedObjects()
 		sys.map.AddObjectCells(it->second.cells, -1);
 		it = objectObstacles.erase(it);
 	}
+	for (auto it = maskObstacles.begin(); it != maskObstacles.end();)
+	{
+		if (Runtime.RunObjPtrFromFixed(it->first))
+		{
+			++it;
+			continue;
+		}
+		FlowPath::ForgetMaskObstacle(sys.map, it->second);
+		it = maskObstacles.erase(it);
+	}
 	std::vector<int> gone;
 	for (const auto& area : sys.map.terrain)
 		if (area.first >= 0 && !Runtime.RunObjPtrFromFixed(area.first)) // negative keys are areas given by position
@@ -188,6 +200,13 @@ REFLAG Extension::Handle()
 		}
 	}
 	ForgetDestroyedObjects();
+	// Objects added as obstacles by their collision mask: their solid parts may have changed or moved
+	if (!maskObstacles.empty() && --maskFramesLeft <= 0)
+	{
+		maskFramesLeft = maskUpdateEvery;
+		if (UpdateMaskObstacles())
+			sys.map.Refresh();
+	}
 	// Objects with personal space: note where everybody is this frame
 	if (!avoidGroups.empty())
 		RefreshAgents();

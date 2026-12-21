@@ -143,20 +143,24 @@
 				[
 					25,
 					"Crowd spreading"
+				],
+				[
+					26,
+					"Update obstacles from other extensions every N frames"
 				]
 			],
 			[
 				"Pathfinder debug",
 				[
-					26,
+					27,
 					"Show map on screen"
 				],
 				[
-					27,
+					28,
 					"Show object outline on screen"
 				],
 				[
-					28,
+					29,
 					"Show all object outlines on screen"
 				]
 			],
@@ -675,6 +679,15 @@
 					[
 						"Integer",
 						"Strength (0 = off, 1 to 10; 6 = default)"
+					]
+				]
+			},
+			{
+				"Title": "Update obstacles from other extensions every %0 frames",
+				"Parameters": [
+					[
+						"Integer",
+						"Frames (1 = every frame; 6 = default)"
 					]
 				]
 			},
@@ -1273,6 +1286,14 @@
 				"DefaultState": 6,
 				"Minimum": 0,
 				"Maximum": 10
+			},
+			{
+				"Title": "Update obstacles from other extensions every N frames",
+				"Info": "For objects added as obstacles that give their own collision mask (other extensions, such as tile maps): only their solid parts are obstacles, and the pathfinder checks them for changes this often. 1 = every frame; higher numbers save work, but paths take a moment longer to notice a change.",
+				"Type": "Editbox Number",
+				"DefaultState": 6,
+				"Minimum": 1,
+				"Maximum": 600
 			},
 			{
 				"Title": "Debug",

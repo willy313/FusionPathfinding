@@ -262,6 +262,19 @@ namespace FlowPath
 				}
 			obstaclesChanged = true;
 		}
+		// The same for single cells (indices, see Index), such as the cells of an object's collision mask.
+		void AddObjectCellList(const std::vector<int>& cells, int delta)
+		{
+			const int n = (int)CellCount();
+			for (const int i : cells)
+			{
+				if (i < 0 || i >= n) continue;
+				std::uint16_t& c = objectCount[(std::size_t)i];
+				if (delta > 0) { if (c < 65535) ++c; }
+				else if (c > 0) --c;
+			}
+			if (!cells.empty()) obstaclesChanged = true;
+		}
 		void MarkBackdrop(int cx, int cy)
 		{
 			if (!InBounds(cx, cy)) return;

@@ -1,6 +1,8 @@
 // Tests for the features added for the first release: line of sight, destination precision, following a moving
 // target every N frames, the maximum chase distance, the nearest of several destinations, and fleeing.
 #include "../src/FlowField.hpp"
+#include "../src/MaskObstacle.hpp"
+#include <set>
 #include <cstdio>
 #include <chrono>
 #include <limits>
@@ -780,6 +782,110 @@ int main()
 		printf("      limit of 1 cell per frame on 80,000 cells: first direction after %d frames, caught the player after %d\n", firstDirection, frames);
 		CHECK(firstDirection >= 0 && firstDirection <= 40, "with a limit far too low for the map, a path is still ready within about half a second");
 		CHECK(frames < 2000, "and the enemy goes round the wall and catches the moving player");
+	}
+
+	// ---- Obstacles from another object's collision mask ---------------------------------------------------------------
+	{
+		// A mask like Fusion's: 1 bit per pixel in 16-bit words (low byte first), the leftmost pixel in the top bit
+		struct TestMask
+		{
+			int w, h, rowBytes; std::vector<std::uint8_t> bits;
+			TestMask(int w_, int h_) : w(w_), h(h_), rowBytes(((w_ + 15) / 16) * 2 + 2), bits((std::size_t)rowBytes * h_, 0) {} // (a spare word per row)
+			void Clear() { std::fill(bits.begin(), bits.end(), (std::uint8_t)0); }
+			void Set(int x, int y)
+			{
+				const std::size_t word = (std::size_t)y * rowBytes + (std::size_t)(x >> 4) * 2;
+				const unsigned v = 0x8000u >> (x & 15);
+				bits[word] |= (std::uint8_t)(v & 0xFF); bits[word + 1] |= (std::uint8_t)(v >> 8);
+			}
+			void Block(int x0, int y0, int bw, int bh) { for (int y = y0; y < y0 + bh; ++y) for (int x = x0; x < x0 + bw; ++x) if (x >= 0 && y >= 0 && x < w && y < h) Set(x, y); }
+			MaskView View() const { MaskView v; v.bits = bits.data(); v.width = w; v.height = h; v.rowBytes = rowBytes; return v; }
+		};
+		// The cells the solid pixels are in, worked out pixel by pixel
+		auto expected = [](const Map& m, const TestMask& k, float left, float top) {
+			std::set<int> cells;
+			for (int y = 0; y < k.h; ++y)
+				for (int x = 0; x < k.w; ++x)
+				{
+					const std::size_t word = (std::size_t)y * k.rowBytes + (std::size_t)(x >> 4) * 2;
+					const unsigned v = (unsigned)k.bits[word] | ((unsigned)k.bits[word + 1] << 8);
+					if (!(v & (0x8000u >> (x & 15)))) continue;
+					const int cx = m.CellX(left + x + 0.5f), cy = m.CellY(top + y + 0.5f);
+					if (m.InBounds(cx, cy)) cells.insert(m.Index(cx, cy));
+				}
+			return cells;
+		};
+		auto onMap = [](const Map& m) {
+			std::set<int> cells;
+			for (int i = 0; i < (int)m.CellCount(); ++i) if (m.objectCount[(std::size_t)i]) cells.insert(i);
+			return cells;
+		};
+
+		// A 16 x 16 block moving down 2 px per frame inside a 100 x 90 mask, wrapping round at the bottom (the mask
+		// is drawn again every frame, as a tile map or a canvas would)
+		System s; s.ResizeMap(40, 30, 16.f, 0.f, 0.f);
+		TestMask k(100, 90);
+		MaskObstacle o;
+		int wrong = 0, changes = 0;
+		for (int frame = 0; frame < 120; ++frame)
+		{
+			k.Clear();
+			const int by = (frame * 2) % 90;
+			k.Block(37, by, 16, 16);
+			k.Block(37, by - 90, 16, 16); // (the part that wrapped round to the top)
+			changes += UpdateMaskObstacle(s.map, o, k.View(), 103.f, 61.f) ? 1 : 0;
+			s.map.Refresh();
+			if (onMap(s.map) != expected(s.map, k, 103.f, 61.f)) ++wrong;
+		}
+		printf("      a block moving down 2 px a frame: the cells changed in %d of 120 frames, wrong in %d\n", changes, wrong);
+		CHECK(wrong == 0, "a moving block in another object's mask: exactly the cells it is in are obstacles, every frame");
+		CHECK(changes > 10 && changes < 120, "and the map changes only when the block moves into other cells");
+		const std::uint32_t version = s.map.version;
+		CHECK(!UpdateMaskObstacle(s.map, o, k.View(), 103.f, 61.f) && (s.map.Refresh(), s.map.version == version), "an unchanged mask changes nothing");
+
+		// The object itself moves (the mask stays the same)
+		UpdateMaskObstacle(s.map, o, k.View(), 300.5f, 200.f); s.map.Refresh();
+		CHECK(onMap(s.map) == expected(s.map, k, 300.5f, 200.f), "when the object moves, its solid pixels go with it");
+
+		// Only the solid pixels count, not the mask's rectangle; a single pixel is enough for a cell
+		k.Clear(); k.Set(0, 0); k.Set(99, 89);
+		UpdateMaskObstacle(s.map, o, k.View(), 0.f, 0.f); s.map.Refresh();
+		CHECK(s.map.ObstacleCount() == 2 && s.map.objectCount[(std::size_t)s.map.Index(0, 0)] && s.map.objectCount[(std::size_t)s.map.Index(6, 5)],
+			"an empty mask with two solid pixels makes only their two cells obstacles");
+
+		// Another obstacle in the same cells stays when this one leaves
+		Wall(s.map, 0, 0, 0, 0);
+		k.Clear();
+		UpdateMaskObstacle(s.map, o, k.View(), 0.f, 0.f); s.map.Refresh();
+		CHECK(s.map.ObstacleCount() == 1 && s.map.objectCount[0] == 1, "an obstacle added another way stays where the mask's pixel was");
+		s.map.ClearObstacles();
+
+		// Partly or wholly outside the map, and at another cell size
+		k.Clear(); k.Block(0, 0, 100, 90);
+		MaskObstacle edge;
+		UpdateMaskObstacle(s.map, edge, k.View(), 600.f, -40.f); s.map.Refresh();
+		CHECK(onMap(s.map) == expected(s.map, k, 600.f, -40.f), "a mask over the edge of the map: only the part on the map counts");
+		MaskObstacle away;
+		UpdateMaskObstacle(s.map, away, k.View(), -5000.f, NaN);
+		CHECK(away.cells.empty(), "a mask off the map, or at a position that is not a number, covers no cells");
+		s.SetCellSize(10.f);
+		ReapplyMaskObstacle(s.map, edge); s.map.Refresh();
+		CHECK(onMap(s.map) == expected(s.map, k, 600.f, -40.f), "at another cell size the mask is put back from where it last was");
+		ForgetMaskObstacle(s.map, edge); s.map.Refresh();
+		CHECK(s.map.ObstacleCount() == 0, "and removing it leaves no obstacle behind");
+
+		// A mask the size of a big tile map, checked again every frame while nothing changes
+		s.ResizeMap(250, 250, 16.f, 0.f, 0.f);
+		TestMask big(4000, 4000);
+		for (int t = 0; t < 4000; t += 32) big.Block(t, 0, 16, 4000);  // walls every other tile
+		MaskObstacle map;
+		auto t0 = std::chrono::steady_clock::now();
+		UpdateMaskObstacle(s.map, map, big.View(), 0.f, 0.f);
+		const double first = Ms(t0);
+		t0 = std::chrono::steady_clock::now();
+		for (int i = 0; i < 10; ++i) UpdateMaskObstacle(s.map, map, big.View(), 0.f, 0.f);
+		printf("      a 4000 x 4000 px mask: %.1f ms to read, %.2f ms to check when unchanged\n", first, Ms(t0) / 10.0);
+		CHECK(map.cells.size() == 125u * 250u, "a mask the size of a big tile map gives the cells of its walls");
 	}
 
 	printf(fails ? "\n%d FAILED\n" : "\nALL FEATURE TESTS PASSED\n", fails);

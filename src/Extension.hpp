@@ -1,6 +1,7 @@
 #pragma once
 #include "DarkEdif.hpp"
 #include "FlowField.hpp" // must be here, not only in Common.hpp: DarkEdif library files include Extension.hpp directly
+#include "MaskObstacle.hpp"
 
 #ifdef _WIN32
 // The instances of an object (or of every object in a qualifier) that the event's actions apply to: the ones its
@@ -89,6 +90,16 @@ public:
 	// their rectangle when added (frame pixels), so they can be added again at another cell size.
 	struct ObjectObstacle { FlowPath::CellRect cells; float left, top, right, bottom; };
 	std::unordered_map<int, ObjectObstacle> objectObstacles;
+	// Objects added as obstacles that give their own collision mask (other extensions, such as tile maps): Fixed value
+	// -> the cells their solid pixels are in, and the mask those were worked out from. Checked for changes every
+	// maskUpdateEvery frames (property and action); see UpdateMaskObstacles.
+	std::unordered_map<int, FlowPath::MaskObstacle> maskObstacles;
+	int maskUpdateEvery = 6;
+	int maskFramesLeft = 0;
+	// Bytes from one extension to the next in Fusion's table of extension functions, found by looking for this
+	// extension's own entry: -1 = not looked yet, 0 = not found, so masks are not used (rectangles are)
+	int maskTableStride = -1;
+	bool UpdateMaskObstacles();         // all of them, now; true if the map changed
 	// Backdrop refreshes to do again on the next frames: Fusion adds an image pasted into the background to its
 	// obstacles only after the events have run, so a refresh in the same event as the paste would miss it (see Handle)
 	struct LaterRefresh { int fusionLayer; bool all; float x0, y0, x1, y1; int framesLeft; };
@@ -155,6 +166,10 @@ public:
 	void FrameSizeInCells(int cellSize, int& width, int& height) const;
 	void ApplyObjectObstacles(bool add);
 	void ForgetObjectObstacle(int fixedValue);
+#ifdef _WIN32
+	// The collision mask an object gives (other extensions that have one), and its top-left in frame pixels
+	bool ReadObjectMask(HeaderObject* ho, FlowPath::MaskView& mask, float& left, float& top);
+#endif
 	void ReadBackdrops(int fusionLayer, const FlowPath::CellRect& area, bool clearFirst);
 	void ApplyObjectTerrain(bool add, const std::string& name, float multiplier);
 
@@ -225,6 +240,7 @@ public:
 	void SetMovingTargetUpdate(int frames);
 	void SetMaxChaseDistance(int pixels);
 	void SetCrowdSpreading(int strength);
+	void SetMaskObstacleUpdate(int frames);
 	// Pathfinder debug
 	void DebugShowMap(int on);
 	void DebugShowObject(RunObject* obj, int on);
