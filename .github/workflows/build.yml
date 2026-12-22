@@ -38,10 +38,13 @@ jobs:
         shell: pwsh
         # A fixed version of the SDK, so a change to it cannot change or break a build without notice. To move to a
         # newer one, put its commit here and check the build and the game.
+        # (DarkEdif's build tool wants to know which commit it is: MMF2ExtsCommit.txt says so.)
         run: |
+          $sdkCommit = "ec17840c647d594746743005bb689ab349e4d30f"
           git init -q sdk
-          git -C sdk fetch -q --depth 1 https://github.com/SortaCore/MMF2Exts.git ec17840c647d594746743005bb689ab349e4d30f
+          git -C sdk fetch -q --depth 1 https://github.com/SortaCore/MMF2Exts.git $sdkCommit
           git -C sdk checkout -q FETCH_HEAD
+          Set-Content -NoNewline -Path sdk/DarkEdif/MMF2ExtsCommit.txt -Value $sdkCommit
 
       - name: Put extension sources into the DarkEdif template project
         shell: pwsh
