@@ -130,19 +130,19 @@
 				],
 				[
 					22,
-					"Destination precision"
+					"Follow targets every N cells"
 				],
 				[
 					23,
-					"Update moving target every N frames"
+					"Update moving targets every N frames"
 				],
 				[
 					24,
-					"Maximum chase distance"
+					"Set maximum chase distance"
 				],
 				[
 					25,
-					"Crowd spreading"
+					"Set crowd spreading"
 				],
 				[
 					26,
@@ -464,7 +464,7 @@
 				"Parameters": [
 					[
 						"Integer",
-						"0 = safe (narrow gaps may close), 1 = close (gaps keep their width)"
+						"0 = careful (narrow gaps may get blocked), 1 = exact (real gap width)"
 					]
 				]
 			},
@@ -642,16 +642,16 @@
 				"Parameters": [
 					[
 						"Integer",
-						"Cells per frame (0 = no limit; try 20000 if the game stutters)"
+						"Cells per frame (0 = no limit; try 20 000 if the game stutters)"
 					]
 				]
 			},
 			{
-				"Title": "Set destination precision to %0 cells",
+				"Title": "Follow targets every %0 cells",
 				"Parameters": [
 					[
 						"Integer",
-						"Cells (1 = most exact; try 2 to 4 on large maps)"
+						"Cells the target can move before paths change (1 = exact)"
 					]
 				]
 			},
@@ -796,23 +796,23 @@
 				"Parameters": [
 					[
 						"Integer",
-						"X of the start position"
+						"Start X"
 					],
 					[
 						"Integer",
-						"Y of the start position"
+						"Start Y"
 					],
 					[
 						"Integer",
-						"X of the target position"
+						"Target X"
 					],
 					[
 						"Integer",
-						"Y of the target position"
+						"Target Y"
 					],
 					[
 						"Integer",
-						"Radius of the moving object in pixels"
+						"Mover radius (px)"
 					]
 				]
 			},
@@ -971,11 +971,11 @@
 				"Parameters": [
 					[
 						"Integer",
-						"Fixed value of the object that wants to move"
+						"Fixed value of the mover"
 					],
 					[
 						"Integer",
-						"Fixed value of the object to move toward"
+						"Fixed value of the target"
 					],
 					[
 						"Integer",
@@ -989,23 +989,23 @@
 				"Parameters": [
 					[
 						"Float",
-						"X of the object that wants to move"
+						"Start X"
 					],
 					[
 						"Float",
-						"Y of the object that wants to move"
+						"Start Y"
 					],
 					[
 						"Float",
-						"X to move toward"
+						"Target X"
 					],
 					[
 						"Float",
-						"Y to move toward"
+						"Target Y"
 					],
 					[
 						"Float",
-						"Radius of the moving object"
+						"Mover radius (px)"
 					],
 					[
 						"Integer",
@@ -1019,11 +1019,11 @@
 				"Parameters": [
 					[
 						"Integer",
-						"Fixed value of the object that wants to move"
+						"Fixed value of the mover"
 					],
 					[
 						"Integer",
-						"Fixed value of any instance of the objects to look for (all count)"
+						"Fixed value of any target (all its instances count)"
 					],
 					[
 						"Integer",
@@ -1037,7 +1037,7 @@
 				"Parameters": [
 					[
 						"Integer",
-						"Fixed value of the object that flees"
+						"Fixed value of the fleeing object"
 					],
 					[
 						"Integer",
@@ -1051,11 +1051,11 @@
 				"Parameters": [
 					[
 						"Integer",
-						"Fixed value of the object that wants to move"
+						"Fixed value of the mover"
 					],
 					[
 						"Integer",
-						"Fixed value of the object to move toward"
+						"Fixed value of the target"
 					]
 				]
 			},
@@ -1065,23 +1065,23 @@
 				"Parameters": [
 					[
 						"Float",
-						"X of A"
+						"Start X"
 					],
 					[
 						"Float",
-						"Y of A"
+						"Start Y"
 					],
 					[
 						"Float",
-						"X of B"
+						"Target X"
 					],
 					[
 						"Float",
-						"Y of B"
+						"Target Y"
 					],
 					[
 						"Float",
-						"Radius of the moving object"
+						"Mover radius (px)"
 					]
 				]
 			},
@@ -1091,11 +1091,11 @@
 				"Parameters": [
 					[
 						"Integer",
-						"Fixed value of the object that wants to move"
+						"Fixed value of the mover"
 					],
 					[
 						"Integer",
-						"Fixed value of any instance of the objects to look for (all count)"
+						"Fixed value of any target (all its instances count)"
 					]
 				]
 			},
@@ -1105,11 +1105,11 @@
 				"Parameters": [
 					[
 						"Integer",
-						"Fixed value of the object that wants to move"
+						"Fixed value of the mover"
 					],
 					[
 						"Integer",
-						"Fixed value of any instance of the objects to look for (all count)"
+						"Fixed value of any target (all its instances count)"
 					]
 				]
 			},
@@ -1119,11 +1119,11 @@
 				"Parameters": [
 					[
 						"Integer",
-						"Fixed value of the object that wants to move"
+						"Fixed value of the mover"
 					],
 					[
 						"Integer",
-						"Fixed value of the object to move toward"
+						"Fixed value of the target"
 					],
 					[
 						"Integer",
@@ -1137,11 +1137,11 @@
 				"Parameters": [
 					[
 						"Integer",
-						"Fixed value of the object that wants to move"
+						"Fixed value of the mover"
 					],
 					[
 						"Integer",
-						"Fixed value of the object to move toward"
+						"Fixed value of the target"
 					]
 				]
 			},
@@ -1151,23 +1151,23 @@
 				"Parameters": [
 					[
 						"Float",
-						"X of A"
+						"Start X"
 					],
 					[
 						"Float",
-						"Y of A"
+						"Start Y"
 					],
 					[
 						"Float",
-						"X of B"
+						"Target X"
 					],
 					[
 						"Float",
-						"Y of B"
+						"Target Y"
 					],
 					[
 						"Float",
-						"Radius of the moving object"
+						"Mover radius (px)"
 					]
 				]
 			},
@@ -1204,7 +1204,7 @@
 			},
 			{
 				"Title": "Pathfinding resolution: cell size (pixels)",
-				"Info": "Pathfinding sees the frame as cells of this size, like pixels in a low-resolution image. Smaller cells follow walls and narrow gaps more precisely but are slower and use more memory: halving the cell size uses four times as much. On large frames, small cells can use a lot of RAM: the remembered paths are kept within 64 MB, but then fewer fit at once and paths are worked out again more often. A map of more than about a million cells gets bigger cells automatically (with a warning; CellSize gives the size used). The action Set pathfinding resolution changes it while the game runs. 16 suits most games; try 8 for tight spaces, 32 or more on very large frames.",
+				"Info": "Pathfinding sees the frame as a grid of cells this size. Smaller cells follow walls and narrow gaps more closely, but are slower and use more memory. 16 suits most games; try 8 for tight spaces, 32 for very large frames.",
 				"Type": "Editbox Number",
 				"DefaultState": 16,
 				"Minimum": 2,
@@ -1248,7 +1248,7 @@
 			},
 			{
 				"Title": "Limit path calculations (cells per frame, 0 = no limit)",
-				"Info": "Only needed on big maps. Working out a path goes through every cell of the map once, and each target and each object size needs a path of its own. This sets how many cells may be worked through per frame, so a long calculation is spread over a few frames instead of causing a stutter; objects keep their previous path until the new one is ready. A 1920 x 1080 frame with 16 px cells has only about 8,000 cells, which takes well under a millisecond, so it needs no limit. On a big map, start with about a quarter of its cells (MapWidth x MapHeight is the number of cells): a new path then takes up to 4 frames. A limit too low for the map is raised, so a path is always ready within half a second (with a warning). 0 = no limit.",
+				"Info": "Spreads path work over several frames on big maps. 0 = no limit; try 20 000 if the game stutters.",
 				"Type": "Editbox Number",
 				"DefaultState": 0,
 				"Minimum": 0,
@@ -1256,12 +1256,13 @@
 				"OldTitle": "Cells processed per frame (0 = unlimited)"
 			},
 			{
-				"Title": "Destination precision (cells, 1 = exact)",
-				"Info": "How exactly the extension tracks a moving target. Higher numbers group nearby spots together, so a moving target needs new paths less often. Objects still go to the target's exact position when they get close. 1 = most exact; try 2\u20134 on large maps.",
+				"Title": "Follow targets every N cells",
+				"Info": "Distance (in cells) the target can move before paths change (1 = exact; 2 to 4 saves work on large maps).",
 				"Type": "Editbox Number",
 				"DefaultState": 1,
 				"Minimum": 1,
-				"Maximum": 64
+				"Maximum": 64,
+				"OldTitle": "Destination precision (cells, 1 = exact)"
 			},
 			{
 				"Title": "Update moving targets every N frames",
@@ -1273,7 +1274,7 @@
 			},
 			{
 				"Title": "Maximum chase distance (pixels, 0 = no limit)",
-				"Info": "Objects farther than this from their target (by path) get no path: HasPath is 0, and Direction gives their own direction so they keep going the way they were heading. Paths are only worked out this far, which saves a lot of work on large maps. For games where enemies only react when the target is near. 0 = no limit.",
+				"Info": "Objects farther than this from their target (by path) get no path and keep going the way they were heading. Saves a lot of work on large maps. 0 = no limit.",
 				"Type": "Editbox Number",
 				"DefaultState": 0,
 				"Minimum": 0,
@@ -1281,7 +1282,7 @@
 			},
 			{
 				"Title": "Crowd spreading (0 = off, 1 to 10)",
-				"Info": "For objects with personal space. When objects crowd round their target, the ones still coming walk round the crowd to a free side instead of queueing behind it, so the crowd gathers on all sides; if the way in is jammed they take another entrance. The number is how much they avoid the crowd: crossing a cell where the crowd stands counts as walking that many extra cells. Low (1-3): they only step round a small crowd. High (7-10): they take a long way round rather than push through. Default 6. 0 = off: they queue behind each other, and the extra path calculation it needs (around the crowd only, at most every 10 frames) is saved.",
+				"Info": "For objects with personal space: how much arriving objects walk round a crowd instead of queueing behind it. 0 = off, 6 = default.",
 				"Type": "Editbox Number",
 				"DefaultState": 6,
 				"Minimum": 0,
@@ -1308,7 +1309,7 @@
 			},
 			{
 				"Title": "Debug: show all object outlines on screen",
-				"Info": "Tick to draw, over the game, the outline of every object the pathfinder works with (objects asking for a path, their targets, and objects with personal space): each type in a colour of its own: a line round the space its hotspot can reach for its size, its pathfinding size (a circle in the same colour), personal space (green circle), rectangle (dark red) and hotspot (magenta cross). The Show all object outlines on screen action turns it on and off at any time.",
+				"Info": "Tick to draw an outline over every object the pathfinder works with (one colour per object type) while the game runs.",
 				"Type": "Checkbox",
 				"DefaultState": false
 			}

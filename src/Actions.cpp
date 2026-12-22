@@ -716,7 +716,7 @@ void Extension::SetDestinationPrecision(int cells)
 {
 	FP_TRY
 	if (cells < 1 || cells > 64)
-		FlowLog::Warn("DestinationPrecision", "Destination precision: %d is outside 1..64, it is limited to that range", cells);
+		FlowLog::Warn("DestinationPrecision", "Follow targets every N cells: %d is outside 1..64, it is limited to that range", cells);
 	sys.precision = (std::min)((std::max)(cells, 1), 64);
 	FP_CATCH_VOID("SetDestinationPrecision")
 }

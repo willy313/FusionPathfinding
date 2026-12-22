@@ -102,7 +102,7 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 	int width = (int)edPtr->Props.GetPropertyNum("Map width (cells, 0 = whole frame)"sv);
 	int height = (int)edPtr->Props.GetPropertyNum("Map height (cells, 0 = whole frame)"sv);
 	sys.cellsPerFrame = (std::size_t)(std::max)(0, (int)edPtr->Props.GetPropertyNum("Limit path calculations (cells per frame, 0 = no limit)"sv));
-	sys.precision = (std::min)((std::max)((int)edPtr->Props.GetPropertyNum("Destination precision (cells, 1 = exact)"sv), 1), 64);
+	sys.precision = (std::min)((std::max)((int)edPtr->Props.GetPropertyNum("Follow targets every N cells"sv), 1), 64);
 	sys.followEvery = (std::min)((std::max)((int)edPtr->Props.GetPropertyNum("Update moving targets every N frames"sv), 1), 600);
 	sys.maxChaseDistance = (std::max)(0.f, edPtr->Props.GetPropertyNum("Maximum chase distance (pixels, 0 = no limit)"sv));
 	sys.crowdCost = (std::min)((std::max)(edPtr->Props.GetPropertyNum("Crowd spreading (0 = off, 1 to 10)"sv), 0.f), 10.f);
