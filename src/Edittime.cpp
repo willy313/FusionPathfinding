@@ -52,14 +52,12 @@ void FusionAPI EditorDisplay(mv * mV, ObjectInfo * oiPtr, LevelObject * loPtr, E
 #pragma DllExportHint
 	auto frameSurf = DarkEdif::Surface::CreateFromFrameEditorWindow();
 
-	// If you don't have this function run in Edittime.cpp, SDK Updater will be disabled for your ext
-	// Don't comment or preprocessor-it out if you're removing it; delete the line entirely.
-	DarkEdif::SDKUpdater::RunUpdateNotifs(mV, edPtr);
+	// (No DarkEdif update checker: it would contact Darkwire's server from the Fusion editor about an extension
+	// that server does not know. DarkEdif turns it off when this file does not call it.)
 
 	// Draw to surface here with Surface->Rectangle(), Surface->Line(), Surface->SetPixel(), etc.
 	// Note writing text is not possible in Direct3D display mode, unless you create a
 	// software + DC surface type, write the text there, then blit it into Surface.
-	// RunUpdateNotifs does this, to write "minor/major update" text onto the ext icon.
 	//
 	// Positions are absolute, and refer to the whole Fusion editor window, so to draw
 	// on your object's left, draw at X = rc->left, and be careful to only use the
@@ -71,10 +69,6 @@ void FusionAPI EditorDisplay(mv * mV, ObjectInfo * oiPtr, LevelObject * loPtr, E
 	// If it's partially transparent, implement IsTransparent() below as well.
 	// If it's resizeable, also implement SetEditSize() below.
 
-	// If you don't want to draw the icon, you can take this out.
-	// To display updates in a custom way, you can use DarkEdif::SDKUpdater::ReadUpdateStatus(NULL);
-	// to get the type of update.
-	// Note the message box for major updates will still show, and cannot be disabled.
 	Edif::SDK->ExtIcon->CopyToPoint(frameSurf, ((DarkEdif::Rect *)rc)->GetTopLeft());
 	// Directional pathfinder: in the frame editor the object is just its icon. At runtime it is invisible and only
 	// draws the on-screen debug drawing (see Extension::Display).

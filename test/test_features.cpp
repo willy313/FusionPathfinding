@@ -784,6 +784,55 @@ int main()
 		CHECK(frames < 2000, "and the enemy goes round the wall and catches the moving player");
 	}
 
+	// ---- Reading obstacles in blocks (as backdrops are read) ------------------------------------------------------------
+	{
+		// A picture of walls, and a test that says whether a rectangle touches one, like Fusion's backdrop test
+		const int W = 700, H = 500;
+		std::vector<std::uint8_t> wall((std::size_t)W * H, 0);
+		std::uint32_t seed = 12345;
+		auto rnd = [&](int n) { seed = seed * 1664525u + 1013904223u; return (int)((seed >> 8) % (std::uint32_t)n); };
+		long tests = 0;
+		auto touches = [&](int x, int y, int w, int h) {
+			++tests;
+			for (int py = (std::max)(y, 0); py < (std::min)(y + h, H); ++py)
+				for (int px = (std::max)(x, 0); px < (std::min)(x + w, W); ++px)
+					if (wall[(std::size_t)py * W + px]) return true;
+			return false;
+		};
+		int wrong = 0;
+		long blockTests = 0, cellTests = 0;
+		for (int round = 0; round < 40; ++round)
+		{
+			std::fill(wall.begin(), wall.end(), (std::uint8_t)0);
+			const int pieces = round % 4 == 0 ? 0 : rnd(30);
+			for (int k = 0; k < pieces; ++k)
+			{
+				const int x = rnd(W), y = rnd(H), w = 1 + rnd(round % 3 == 0 ? 3 : 120), h = 1 + rnd(round % 3 == 0 ? 3 : 120);
+				for (int py = y; py < (std::min)(y + h, H); ++py) for (int px = x; px < (std::min)(x + w, W); ++px) wall[(std::size_t)py * W + px] = 1;
+			}
+			Map m;
+			const float cell = (float)(4 + rnd(30));
+			m.Resize(1 + (int)(W / cell), 1 + (int)(H / cell), cell, (float)(rnd(20) - 10), (float)(rnd(20) - 10));
+			const int inset = round % 2 ? (int)cell / 4 : 0;
+			CellRect r; r.cx0 = rnd(4); r.cy0 = rnd(4); r.cx1 = m.width - 1 - rnd(4); r.cy1 = m.height - 1 - rnd(4);
+			std::set<int> found, expected;
+			tests = 0;
+			FindObstacleCells(m, r, inset, touches, [&](int cx, int cy) { found.insert(m.Index(cx, cy)); });
+			blockTests += tests;
+			tests = 0;
+			const int size = (int)cell - 2 * inset;
+			for (int cy = r.cy0; cy <= r.cy1; ++cy)
+				for (int cx = r.cx0; cx <= r.cx1; ++cx)
+					if (touches((int)(m.originX + cx * m.cellSize) + inset, (int)(m.originY + cy * m.cellSize) + inset, size, size))
+						expected.insert(m.Index(cx, cy));
+			cellTests += tests;
+			if (found != expected) ++wrong;
+		}
+		printf("      reading obstacles in blocks: %ld tests instead of %ld one per cell\n", blockTests, cellTests);
+		CHECK(wrong == 0, "reading obstacles in blocks finds exactly the cells a test per cell finds");
+		CHECK(blockTests * 3 < cellTests, "and needs far fewer tests on a mostly open map");
+	}
+
 	// ---- Obstacles from another object's collision mask ---------------------------------------------------------------
 	{
 		// A mask like Fusion's: 1 bit per pixel in 16-bit words (low byte first), the leftmost pixel in the top bit

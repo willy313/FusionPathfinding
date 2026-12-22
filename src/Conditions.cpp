@@ -12,15 +12,6 @@
 /// HELPERS
 ///
 
-#ifdef _WIN32
-// Whether the condition being evaluated is negated (shown with a red X in the event editor). The condition's event
-// header sits just before its first parameter.
-static bool ConditionIsNegated(const Edif::Runtime& runtime)
-{
-	const event2* const ev = (const event2*)((const char*)runtime.ParamZero - CND_SIZE);
-	return (ev->evtFlags2 & EVFLAG2_NOT) != 0;
-}
-
 // The first picked instance of an object (all instances count as picked if the event picked none).
 static HeaderObject* FirstPicked(RunHeader* rh, int objectList)
 {
@@ -29,14 +20,12 @@ static HeaderObject* FirstPicked(RunHeader* rh, int objectList)
 			return p->get_rHo();
 	return nullptr;
 }
-#endif
 
 // Keeps the picked instances of objectList for which `passes` says yes (or no, when the condition is negated).
 // Returns what Fusion expects: Fusion itself flips the result of a negated condition.
 template<class Test> bool Extension::PickObjects(int objectList, Test passes)
 {
-#ifdef _WIN32
-	const bool negated = ConditionIsNegated(Runtime);
+	const bool negated = FusionRuntime::ConditionIsNegated(Runtime);
 	// The instances to keep, per object type (a qualifier such as "Group.Enemies" holds several types)
 	PickedList kept;
 	for (auto pObj : PickedInstances(rhPtr, (short)objectList))
@@ -52,16 +41,11 @@ template<class Test> bool Extension::PickObjects(int objectList, Test passes)
 			it->second.push_back(ho);
 	}
 	return SetPicked(kept) != negated;
-#else
-	(void)objectList; (void)passes;
-	return false;
-#endif
 }
 
 bool Extension::SetPicked(const PickedList& kept)
 {
 	bool any = false;
-#ifdef _WIN32
 	// In an event with OR, Fusion rebuilds the picked instances from its own records when the event goes on, and the
 	// instances picked here are not in them: the actions would apply to every instance. Nothing here can fix that.
 	if (rhPtr->get_EventGroup() && (rhPtr->GetEVGFlags() & EventGroupFlags::OrInGroup) != EventGroupFlags::None)
@@ -79,9 +63,6 @@ bool Extension::SetPicked(const PickedList& kept)
 			keep[i]->set_NextSelected(i + 1 < keep.size() ? keep[i + 1]->get_Number() : (short)-1);
 		any |= !keep.empty();
 	}
-#else
-	(void)kept;
-#endif
 	return any;
 }
 
@@ -92,7 +73,6 @@ bool Extension::SetPicked(const PickedList& kept)
 // instance that fails. False if there is no instance or no target. Nothing is picked.
 bool Extension::AllObjects(int objectListA, int objectListB, int distance, bool reachedMode)
 {
-#ifdef _WIN32
 	HeaderObject* const target = FirstPicked(rhPtr, objectListB);
 	if (!target)
 		return false;
@@ -113,10 +93,6 @@ bool Extension::AllObjects(int objectListA, int objectListB, int distance, bool 
 			return false;
 	}
 	return any;
-#else
-	(void)objectListA; (void)objectListB; (void)distance; (void)reachedMode;
-	return false;
-#endif
 }
 
 ///
@@ -139,17 +115,12 @@ bool Extension::PositionIsObstacle(int x, int y)
 bool Extension::ObjectIsOverTerrain(int objectList, const TCHAR* name)
 {
 	FP_TRY
-#ifdef _WIN32
 	sys.map.Refresh();
 	const int type = sys.map.FindTerrainType(name ? DarkEdif::TStringToUTF8(name) : std::string());
 	return PickObjects(objectList, [&](HeaderObject* ho) {
 		const int cx = sys.map.CellX((float)ho->get_X()), cy = sys.map.CellY((float)ho->get_Y());
 		return type != 0 && sys.map.InBounds(cx, cy) && sys.map.TerrainTypeFor(sys.map.Index(cx, cy)) == type;
 	});
-#else
-	(void)objectList; (void)name;
-	return false;
-#endif
 	FP_CATCH("ObjectIsOverTerrain", false)
 }
 
@@ -157,16 +128,11 @@ bool Extension::ObjectIsOverTerrain(int objectList, const TCHAR* name)
 bool Extension::ObjectIsOverAnyTerrain(int objectList)
 {
 	FP_TRY
-#ifdef _WIN32
 	sys.map.Refresh();
 	return PickObjects(objectList, [&](HeaderObject* ho) {
 		const int cx = sys.map.CellX((float)ho->get_X()), cy = sys.map.CellY((float)ho->get_Y());
 		return sys.map.InBounds(cx, cy) && sys.map.TerrainTypeFor(sys.map.Index(cx, cy)) != 0;
 	});
-#else
-	(void)objectList;
-	return false;
-#endif
 	FP_CATCH("ObjectIsOverAnyTerrain", false)
 }
 
@@ -178,7 +144,6 @@ bool Extension::ObjectIsOverAnyTerrain(int objectList)
 bool Extension::ObjectHasClearPath(int objectListA, int objectListB)
 {
 	FP_TRY
-#ifdef _WIN32
 	HeaderObject* const target = FirstPicked(rhPtr, objectListB);
 	if (!target)
 		return PickObjects(objectListA, [](HeaderObject*) { return false; });
@@ -187,10 +152,6 @@ bool Extension::ObjectHasClearPath(int objectListA, int objectListB)
 	return PickObjects(objectListA, [&](HeaderObject* ho) {
 		return sys.Query((float)ho->get_X(), (float)ho->get_Y(), bx, by, PathRadius(ho, sizePercent), fixedB).Clear();
 	});
-#else
-	(void)objectListA; (void)objectListB;
-	return false;
-#endif
 	FP_CATCH("ObjectHasClearPath", false)
 }
 
@@ -217,7 +178,6 @@ bool Extension::PathBetweenPositionsIsClear(int ax, int ay, int bx, int by, int 
 bool Extension::ObjectHasReached(int objectListA, int objectListB, int distance)
 {
 	FP_TRY
-#ifdef _WIN32
 	HeaderObject* const target = FirstPicked(rhPtr, objectListB);
 	if (!target)
 		return PickObjects(objectListA, [](HeaderObject*) { return false; });
@@ -226,10 +186,6 @@ bool Extension::ObjectHasReached(int objectListA, int objectListB, int distance)
 	return PickObjects(objectListA, [&](HeaderObject* ho) {
 		return ReachedDestination(ho->GetFixedValue(), (float)ho->get_X(), (float)ho->get_Y(), PathRadius(ho, sizePercent), fixedB, bx, by, distance);
 	});
-#else
-	(void)objectListA; (void)objectListB; (void)distance;
-	return false;
-#endif
 	FP_CATCH("ObjectHasReached", false)
 }
 
@@ -250,14 +206,9 @@ bool Extension::AllObjectsHaveReached(int objectListA, int objectListB, int dist
 bool Extension::ObjectIsFleeing(int objectList)
 {
 	FP_TRY
-#ifdef _WIN32
 	return PickObjects(objectList, [&](HeaderObject* ho) {
 		return StillFleeing(ho->GetFixedValue(), (float)ho->get_X(), (float)ho->get_Y(), PathRadius(ho, sizePercent), nullptr);
 	});
-#else
-	(void)objectList;
-	return false;
-#endif
 	FP_CATCH("ObjectIsFleeing", false)
 }
 
@@ -267,7 +218,6 @@ bool Extension::ObjectIsFleeing(int objectList)
 bool Extension::ObjectReachedFleeDestination(int objectList)
 {
 	FP_TRY
-#ifdef _WIN32
 	return PickObjects(objectList, [&](HeaderObject* ho) {
 		const int fixed = ho->GetFixedValue();
 		const float x = (float)ho->get_X(), y = (float)ho->get_Y();
@@ -279,10 +229,6 @@ bool Extension::ObjectReachedFleeDestination(int objectList)
 		const float reach = 2.f * sys.map.cellSize;
 		return std::hypot(x - it->second.x, y - it->second.y) <= reach;
 	});
-#else
-	(void)objectList;
-	return false;
-#endif
 	FP_CATCH("ObjectReachedFleeDestination", false)
 }
 
@@ -296,7 +242,6 @@ bool Extension::ObjectReachedFleeDestination(int objectList)
 bool Extension::ObjectCanSeeObject(int objectListA, int objectListB, int distance)
 {
 	FP_TRY
-#ifdef _WIN32
 	struct Seen { HeaderObject* ho; float x, y; bool seen; };
 	std::vector<Seen> others;
 	for (auto pB : PickedInstances(rhPtr, (short)objectListB))
@@ -324,7 +269,7 @@ bool Extension::ObjectCanSeeObject(int objectListA, int objectListB, int distanc
 	// Like Fusion's collision conditions, the second object's instances that are seen are picked too, so "Make Enemy
 	// flee from Grenade" in the same event makes them flee from the grenades they saw, not from every grenade. (Not
 	// when negated, or when both are the same object: then only the first object's instances are picked.)
-	if (result && !ConditionIsNegated(Runtime))
+	if (result && !FusionRuntime::ConditionIsNegated(Runtime))
 	{
 		PickedList keptB;
 		for (const Seen& b : others)
@@ -341,10 +286,6 @@ bool Extension::ObjectCanSeeObject(int objectListA, int objectListB, int distanc
 		SetPicked(keptB);
 	}
 	return result;
-#else
-	(void)objectListA; (void)objectListB; (void)distance;
-	return false;
-#endif
 	FP_CATCH("ObjectCanSeeObject", false)
 }
 

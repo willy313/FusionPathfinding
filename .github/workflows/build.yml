@@ -36,7 +36,12 @@ jobs:
 
       - name: Fetch DarkEdif SDK
         shell: pwsh
-        run: git clone --depth 1 https://github.com/SortaCore/MMF2Exts.git sdk
+        # A fixed version of the SDK, so a change to it cannot change or break a build without notice. To move to a
+        # newer one, put its commit here and check the build and the game.
+        run: |
+          git init -q sdk
+          git -C sdk fetch -q --depth 1 https://github.com/SortaCore/MMF2Exts.git ec17840c647d594746743005bb689ab349e4d30f
+          git -C sdk checkout -q FETCH_HEAD
 
       - name: Put extension sources into the DarkEdif template project
         shell: pwsh

@@ -72,20 +72,16 @@ void Extension::WarnCellsPerFrame(const char* action)
 // The size of the frame in cells of this size.
 void Extension::FrameSizeInCells(int cellSize, int& width, int& height) const
 {
-#ifdef _WIN32
-	width = (int)(((long long)rhPtr->rhLevelSx + cellSize - 1) / cellSize);
-	height = (int)(((long long)rhPtr->rhLevelSy + cellSize - 1) / cellSize);
-#else
-	(void)cellSize;
-	width = height = 64;
-#endif
+	int frameWidth, frameHeight;
+	FusionRuntime::FrameSize(rhPtr, frameWidth, frameHeight);
+	width = (int)(((long long)frameWidth + cellSize - 1) / cellSize);
+	height = (int)(((long long)frameHeight + cellSize - 1) / cellSize);
 }
 
 // Shared by Add / Remove. Each object remembers which cells it covers (by Fixed value), so adding it again moves it
 // and removing it is exact. Objects destroyed while they are obstacles are removed automatically (see Handle).
 void Extension::ApplyObjectObstacles(bool add)
 {
-#ifdef _WIN32
 	Runtime.CancelRepeatingObjectAction();
 	const short oil = Runtime.GetOIListIndexFromObjectParam(0); // -1 if the object type has no instances
 	if (oil == -1)
@@ -106,7 +102,7 @@ void Extension::ApplyObjectObstacles(bool add)
 		// An object that gives its own collision mask (other extensions, such as tile maps): only its solid pixels
 		FlowPath::MaskView mask;
 		float maskLeft, maskTop;
-		if (ReadObjectMask(ho, mask, maskLeft, maskTop))
+		if (FusionRuntime::CollisionMask(rhPtr, rdPtr->get_rHo(), ho, mask, maskLeft, maskTop))
 		{
 			FlowPath::UpdateMaskObstacle(sys.map, maskObstacles[fixedValue], mask, maskLeft, maskTop);
 			continue;
@@ -128,9 +124,6 @@ void Extension::ApplyObjectObstacles(bool add)
 		objectObstacles[fixedValue] = { cells, left, top, right, bottom };
 	}
 	sys.map.Refresh();
-#else
-	(void)add;
-#endif
 }
 
 void Extension::ForgetObjectObstacle(int fixedValue)
@@ -149,90 +142,20 @@ void Extension::ForgetObjectObstacle(int fixedValue)
 	}
 }
 
-#ifdef _WIN32
-// This extension's own HandleRunObject, as DarkEdif exports it to Fusion (Lib/Shared/Edif.General.cpp)
-REFLAG FusionAPI HandleRunObject(RUNDATA* rdPtr);
-
-// Fusion keeps a table of the functions of every extension in the application, one entry per extension; an
-// extension object's type (hoType) is KPX_BASE + its extension's place in that table. The entry of an object's
-// extension, for a guess of the entry size (null if the object is not an extension).
-static const kpj* ExtensionEntry(RunHeader* rh, HeaderObject* ho, int entrySize)
-{
-	if (entrySize <= 0 || !ho || ho->hoType < KPX_BASE || !rh->rh4.rh4KpxJumps)
-		return nullptr;
-	return (const kpj*)((const char*)rh->rh4.rh4KpxJumps + (std::size_t)(ho->hoType - KPX_BASE) * (std::size_t)entrySize);
-}
-
-// Whether the entry is this extension's own (if the guess was wrong, reading it may fail: that counts as no)
-static bool EntryIsOurs(const kpj* entry)
-{
-	__try { return entry && (const void*)entry->HandleRunObject == (const void*)&HandleRunObject; }
-	__except (EXCEPTION_EXECUTE_HANDLER) { return false; }
-}
-
-// Asks an extension for its collision mask (flags 0: the mask for obstacles). Null if it has none, or the call fails.
-static sMask* AskCollisionMask(const kpj* entry, HeaderObject* ho)
-{
-	__try { return entry->GetRunObjectCollisionMask ? entry->GetRunObjectCollisionMask(ho, 0) : nullptr; }
-	__except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
-}
-
-// The collision mask an object gives, if it is an extension that gives one, and the frame position of the mask's
-// top-left pixel. The size of an entry in Fusion's table of extension functions is checked once, by finding this
-// extension's own entry; if it cannot be found, no masks are read and objects are added by their rectangle.
-bool Extension::ReadObjectMask(HeaderObject* ho, FlowPath::MaskView& mask, float& left, float& top)
-{
-	if (!ho || ho->hoType < KPX_BASE || ho == rdPtr->get_rHo())
-		return false;
-	if (maskTableStride < 0)
-	{
-		maskTableStride = 0;
-		HeaderObject* const self = rdPtr->get_rHo();
-		for (const int size : { (int)sizeof(kpj), (int)KPJ_SIZE })
-			if (EntryIsOurs(ExtensionEntry(rhPtr, self, size)))
-			{
-				maskTableStride = size;
-				break;
-			}
-		if (maskTableStride == 0)
-			FlowLog::Warn("MaskTable", "Add obstacles: this version of Fusion does not let the pathfinder read other extensions' collision "
-				"masks, so they are added by their rectangle");
-	}
-	const kpj* const entry = ExtensionEntry(rhPtr, ho, maskTableStride);
-	sMask* const m = entry ? AskCollisionMask(entry, ho) : nullptr;
-	if (!m || m->mkWidth <= 0 || m->mkHeight <= 0)
-		return false;
-	mask.bits = (const std::uint8_t*)(m + 1); // (the pixels follow the header)
-	mask.width = m->mkWidth;
-	mask.height = m->mkHeight;
-	mask.rowBytes = (int)m->mkWidthBytes;
-	if (!mask.Valid())
-		return false;
-	// The mask is the object's image: its hotspot is the object's position. A mask the size of the image uses the
-	// image's hotspot, any other (a turned or resized image) its own.
-	const bool imageSize = mask.width == ho->get_ImgWidth() && mask.height == ho->get_ImgHeight();
-	left = (float)(ho->get_X() - (imageSize ? ho->get_ImgXSpot() : m->mkXSpot));
-	top = (float)(ho->get_Y() - (imageSize ? ho->get_ImgYSpot() : m->mkYSpot));
-	return true;
-}
-#endif
-
 // Reads the masks of all objects added as obstacles by their mask again, and changes the cells where they changed.
 // Run every maskUpdateEvery frames (Handle). An object that gives no mask at the moment keeps its last one.
 bool Extension::UpdateMaskObstacles()
 {
 	bool changed = false;
-#ifdef _WIN32
 	for (auto& kv : maskObstacles)
 	{
 		auto obj = Runtime.RunObjPtrFromFixed(kv.first);
 		HeaderObject* const ho = obj ? obj->get_rHo() : nullptr;
 		FlowPath::MaskView mask;
 		float left, top;
-		if (ho && ReadObjectMask(ho, mask, left, top))
+		if (ho && FusionRuntime::CollisionMask(rhPtr, rdPtr->get_rHo(), ho, mask, left, top))
 			changed |= FlowPath::UpdateMaskObstacle(sys.map, kv.second, mask, left, top);
 	}
-#endif
 	return changed;
 }
 
@@ -241,44 +164,27 @@ bool Extension::UpdateMaskObstacles()
 // without it obstacles are only ever added. Objects added as obstacles are not affected either way.
 void Extension::ReadBackdrops(int fusionLayer, const FlowPath::CellRect& area, bool clearFirst)
 {
-#ifdef _WIN32
 	if (std::find(backdropLayers.begin(), backdropLayers.end(), fusionLayer) == backdropLayers.end())
 		backdropLayers.push_back(fusionLayer);
 	const FlowPath::CellRect r = sys.map.Clip(area);
 	if (!r.Valid())
 		return;
-	constexpr int CM_TEST_OBSTACLE_PLAN = 0; // Fusion's collision plane for "obstacle" (platform is 1)
-	HeaderObject* const ho = rdPtr->get_rHo();
-	FlowPath::Map& m = sys.map;
-	const int cell = (std::max)(1, (int)m.cellSize);
-	// Precision 0 (safe): a cell is an obstacle if any part of it touches one. That never misses a wall, but narrows
-	// gaps by up to a cell on each side. Precision 1 (close): only the middle half of the cell is tested, so gaps keep
-	// closer to their real width.
-	const int inset = backdropPrecision >= 1 ? cell / 4 : 0;
-	const int size = (std::max)(1, cell - 2 * inset);
-
 	if (clearFirst)
-		m.ClearBackdrops(r);
-	for (int cy = r.cy0; cy <= r.cy1; ++cy)
-		for (int cx = r.cx0; cx <= r.cx1; ++cx)
-		{
-			const int px = (int)(m.originX + cx * m.cellSize) + inset;
-			const int py = (int)(m.originY + cy * m.cellSize) + inset;
-			// Seen in Fusion: the test gives NONZERO when the rectangle is free and 0 when it touches an obstacle
-			// (the opposite of what its name suggests), so 0 means an obstacle.
-			if (callColMaskTestRect(ho, px, py, size, size, fusionLayer, CM_TEST_OBSTACLE_PLAN) == 0)
-				m.MarkBackdrop(cx, cy);
-		}
-	m.Refresh();
-#else
-	(void)fusionLayer; (void)area; (void)clearFirst;
-#endif
+		sys.map.ClearBackdrops(r);
+	// Precision 0 (careful): a cell is an obstacle if any part of it touches one. That never misses a wall, but narrows
+	// gaps by up to a cell on each side. Precision 1 (exact): only the middle half of the cell is tested, so gaps keep
+	// closer to their real width.
+	const int inset = backdropPrecision >= 1 ? (std::max)(1, (int)sys.map.cellSize) / 4 : 0;
+	HeaderObject* const self = rdPtr->get_rHo();
+	FlowPath::FindObstacleCells(sys.map, r, inset,
+		[&](int x, int y, int w, int h) { return FusionRuntime::BackdropObstacleIn(self, x, y, w, h, fusionLayer); },
+		[&](int cx, int cy) { sys.map.MarkBackdrop(cx, cy); });
+	sys.map.Refresh();
 }
 
 // Shared by Add / Remove. Adding an object again moves and changes its terrain (it is remembered by Fixed value).
 void Extension::ApplyObjectTerrain(bool add, const std::string& name, float multiplier)
 {
-#ifdef _WIN32
 	Runtime.CancelRepeatingObjectAction();
 	const short oil = Runtime.GetOIListIndexFromObjectParam(0);
 	if (oil == -1)
@@ -309,9 +215,6 @@ void Extension::ApplyObjectTerrain(bool add, const std::string& name, float mult
 		area.multiplier = multiplier; area.type = type;
 		sys.map.SetTerrain(fixedValue, area);
 	}
-#else
-	(void)add; (void)name; (void)multiplier;
-#endif
 }
 
 static void WarnTerrainMultiplier(const char* action, float multiplier)
@@ -507,7 +410,6 @@ void Extension::SetPathfinderSizePercent(int percent)
 void Extension::GivePersonalSpace(RunObject*, int minRadius, int maxRadius)
 {
 	FP_TRY
-#ifdef _WIN32
 	const short oil = Runtime.GetOIListIndexFromObjectParam(0);
 	if (oil == -1)
 	{
@@ -524,20 +426,15 @@ void Extension::GivePersonalSpace(RunObject*, int minRadius, int maxRadius)
 	}
 	else
 		avoidGroups.push_back({ oil, radiusPx, minPx });
-#else
-	(void)minRadius; (void)maxRadius;
-#endif
 	FP_CATCH_VOID("GivePersonalSpace")
 }
 
 void Extension::RemovePersonalSpace(RunObject*)
 {
 	FP_TRY
-#ifdef _WIN32
 	const short oil = Runtime.GetOIListIndexFromObjectParam(0);
 	avoidGroups.erase(std::remove_if(avoidGroups.begin(), avoidGroups.end(), [oil](const AvoidGroup& g) { return g.oil == oil; }), avoidGroups.end());
 	RefreshAgents();
-#endif
 	FP_CATCH_VOID("RemovePersonalSpace")
 }
 
@@ -555,7 +452,6 @@ void Extension::RemoveAllPersonalSpace()
 void Extension::MakeObjectsFlee(RunObject*, RunObject*, int safeDistance, float stretch)
 {
 	FP_TRY
-#ifdef _WIN32
 	Runtime.CancelRepeatingObjectAction();
 	const short oil = Runtime.GetOIListIndexFromObjectParam(0);
 	const short threatList = Runtime.GetOIListIndexFromObjectParam(1);
@@ -618,16 +514,12 @@ void Extension::MakeObjectsFlee(RunObject*, RunObject*, int safeDistance, float 
 		state.stretch = stretch;
 		fleeReached.erase(fixed);
 	}
-#else
-	(void)safeDistance; (void)stretch;
-#endif
 	FP_CATCH_VOID("MakeObjectsFlee")
 }
 
 void Extension::StopObjectsFleeing(RunObject*)
 {
 	FP_TRY
-#ifdef _WIN32
 	Runtime.CancelRepeatingObjectAction();
 	const short oil = Runtime.GetOIListIndexFromObjectParam(0);
 	if (oil == -1)
@@ -641,7 +533,6 @@ void Extension::StopObjectsFleeing(RunObject*)
 			fleeReached.erase(ho->GetFixedValue());
 		}
 	}
-#endif
 	FP_CATCH_VOID("StopObjectsFleeing")
 }
 
@@ -781,7 +672,6 @@ void Extension::DebugShowMap(int on)
 void Extension::DebugShowObject(RunObject*, int on)
 {
 	FP_TRY
-#ifdef _WIN32
 	const short oil = Runtime.GetOIListIndexFromObjectParam(0);
 	if (oil == -1)
 	{
@@ -793,9 +683,6 @@ void Extension::DebugShowObject(RunObject*, int on)
 		debugObjects.push_back(oil);
 	else if (!on && it != debugObjects.end())
 		debugObjects.erase(it);
-#else
-	(void)on;
-#endif
 	FP_CATCH_VOID("DebugShowObject")
 }
 

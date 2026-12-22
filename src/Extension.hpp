@@ -2,15 +2,15 @@
 #include "DarkEdif.hpp"
 #include "FlowField.hpp" // must be here, not only in Common.hpp: DarkEdif library files include Extension.hpp directly
 #include "MaskObstacle.hpp"
+#include "FusionRuntime.hpp"
 
-#ifdef _WIN32
 // The instances of an object (or of every object in a qualifier) that the event's actions apply to: the ones its
 // conditions picked, or all of them if no condition picked that object. Used instead of DarkEdif's
 // ObjectIterator(..., Selection::Implicit), which after the last picked instance goes on along the chain of all
 // instances, so every instance created after it would count as picked too.
-inline std::vector<RunObject*> PickedInstances(RunHeader* rh, short objectList)
+inline std::vector<RunObjectMultiPlatPtr> PickedInstances(RunHeader* rh, short objectList)
 {
-	std::vector<RunObject*> out;
+	std::vector<RunObjectMultiPlatPtr> out;
 	if (objectList == -1)
 		return out;
 	for (objInfoList* const type : DarkEdif::QualifierOIListIterator(rh, objectList, DarkEdif::Selection::All))
@@ -21,7 +21,7 @@ inline std::vector<RunObject*> PickedInstances(RunHeader* rh, short objectList)
 		short n = picked ? type->get_ListSelected() : type->get_Object();
 		for (int guard = 0; n >= 0 && guard < 1000000; ++guard)
 		{
-			RunObject* const obj = rh->GetObjectListOblOffsetByIndex((std::size_t)n);
+			const RunObjectMultiPlatPtr obj = rh->GetObjectListOblOffsetByIndex((std::size_t)n);
 			HeaderObject* const ho = obj ? obj->get_rHo() : nullptr;
 			if (!ho)
 				break;
@@ -32,7 +32,6 @@ inline std::vector<RunObject*> PickedInstances(RunHeader* rh, short objectList)
 	}
 	return out;
 }
-#endif
 
 class Extension final
 {
@@ -96,9 +95,6 @@ public:
 	std::unordered_map<int, FlowPath::MaskObstacle> maskObstacles;
 	int maskUpdateEvery = 6;
 	int maskFramesLeft = 0;
-	// Bytes from one extension to the next in Fusion's table of extension functions, found by looking for this
-	// extension's own entry: -1 = not looked yet, 0 = not found, so masks are not used (rectangles are)
-	int maskTableStride = -1;
 	bool UpdateMaskObstacles();         // all of them, now; true if the map changed
 	// Backdrop refreshes to do again on the next frames: Fusion adds an image pasted into the background to its
 	// obstacles only after the events have run, so a refresh in the same event as the paste would miss it (see Handle)
@@ -166,10 +162,6 @@ public:
 	void FrameSizeInCells(int cellSize, int& width, int& height) const;
 	void ApplyObjectObstacles(bool add);
 	void ForgetObjectObstacle(int fixedValue);
-#ifdef _WIN32
-	// The collision mask an object gives (other extensions that have one), and its top-left in frame pixels
-	bool ReadObjectMask(HeaderObject* ho, FlowPath::MaskView& mask, float& left, float& top);
-#endif
 	void ReadBackdrops(int fusionLayer, const FlowPath::CellRect& area, bool clearFirst);
 	void ApplyObjectTerrain(bool add, const std::string& name, float multiplier);
 
@@ -195,13 +187,10 @@ public:
 	bool debugWasShown = false;         // so turning it off triggers one last redraw that clears the screen
 	int debugFramesWithoutDisplay = 0;  // frames the drawing was on without Fusion asking the object to draw
 	std::vector<FlowPath::DebugFill> debugFills; // this frame's rectangles (kept, so the memory is reused)
-	// RGB -> 1x1 images of that colour: { image for the game window (a texture in Direct3D), the same in memory }
-	std::unordered_map<std::uint32_t, std::pair<void*, void*>> debugBrushes;
-	int debugMethod = 0;                // how rectangles are drawn: 0 = not chosen yet, else one of DebugMethod in Extension.cpp
+	FusionRuntime::DebugPainter debugPainter;    // draws them onto the game window (Runtime.cpp)
 	bool DebugDrawingOn() const { return debugShowMap || debugShowAll || !debugObjects.empty(); }
 	void DebugCoverWindow();
 	void DebugDraw();
-	void DebugFreeBrushes();
 
 	// ======================================
 	// Actions, conditions and expressions: in the order of their menus, which is also the order of their IDs

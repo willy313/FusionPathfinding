@@ -13,17 +13,12 @@
 /// CONSTRUCTION, DESTRUCTION AND THE PER-FRAME UPDATE
 ///
 
-#ifdef _WIN32
 Extension::Extension(RunObject* const _rdPtr, const EDITDATA* const edPtr, const CreateObjectInfo* const cobPtr) :
 	rdPtr(_rdPtr), rhPtr(_rdPtr->get_rHo()->get_AdRunHeader()), Runtime(this), FusionDebugger(this)
 #elif defined(__ANDROID__)
 Extension::Extension(const EDITDATA* const edPtr, const jobject javaExtPtr, const CreateObjectInfo* const cobPtr) :
 	javaExtPtr(javaExtPtr, "Extension::javaExtPtr from Extension ctor"),
 	Runtime(this, this->javaExtPtr), FusionDebugger(this)
-#else
-Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const CreateObjectInfo* const cobPtr) :
-	objCExtPtr(objCExtPtr), Runtime(this, objCExtPtr), FusionDebugger(this)
-#endif
 {
 	// The ID numbers are their places in the menus (counted from the top), which is also their order in DarkExt.json
 	// and in Extension.hpp. test/check_signatures.py checks that all three agree.
@@ -137,14 +132,13 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 
 Extension::~Extension()
 {
-	DebugFreeBrushes();
+	// (debugPainter frees the images it made for drawing)
 }
 
 // Objects destroyed while they were obstacles or terrain would otherwise stay on the map for good (and fleeing
 // objects in the lists for good).
 void Extension::ForgetDestroyedObjects()
 {
-#ifdef _WIN32
 	for (auto it = objectObstacles.begin(); it != objectObstacles.end();)
 	{
 		if (Runtime.RunObjPtrFromFixed(it->first))
@@ -175,7 +169,6 @@ void Extension::ForgetDestroyedObjects()
 		it = Runtime.RunObjPtrFromFixed(it->first) ? std::next(it) : fleeing.erase(it);
 	for (auto it = fleeReached.begin(); it != fleeReached.end();)
 		it = Runtime.RunObjPtrFromFixed(it->first) ? std::next(it) : fleeReached.erase(it);
-#endif
 }
 
 // Runs every frame
@@ -364,7 +357,6 @@ long Extension::UnlinkedExpression(int ID)
 // and, optionally, its current Fusion direction (0-31, -1 if unknown).
 bool Extension::Resolve(int fixedValue, float& x, float& y, float& radius, int* currentDirection)
 {
-#ifdef _WIN32
 	if (fixedValue == 0 || fixedValue == -1)
 	{
 		FlowLog::Warn("ResolveInvalid", "Fixed value %d is not an object: the object may not exist (yet), or Fixed(\"...\") was used on an object type without instances", fixedValue);
@@ -387,25 +379,17 @@ bool Extension::Resolve(int fixedValue, float& x, float& y, float& radius, int* 
 	{
 		// Fusion's own direction number for this object (0-31); the roc structure is null for objects without movement
 		rCom* const roc = ro->get_roc();
-		*currentDirection = roc ? (((roc->rcDir % 32) + 32) % 32) : -1;
+		*currentDirection = roc ? (((roc->get_dir() % 32) + 32) % 32) : -1;
 	}
 	return true;
-#else
-	(void)fixedValue; (void)x; (void)y; (void)radius; (void)currentDirection;
-	return false;
-#endif
 }
 
 // "Show all object outlines": remembers the object type of an object the pathfinder works with (a short list)
 void Extension::DebugNoteType(HeaderObject* ho)
 {
-#ifdef _WIN32
 	const short oil = rhPtr->GetOIListIndexFromOi(ho->get_Oi());
 	if (oil >= 0 && std::find(debugSeenTypes.begin(), debugSeenTypes.end(), oil) == debugSeenTypes.end())
 		debugSeenTypes.push_back(oil);
-#else
-	(void)ho;
-#endif
 }
 
 // Collects every instance of the objects that keep their distance from each other (all instances, whatever is
@@ -413,7 +397,6 @@ void Extension::DebugNoteType(HeaderObject* ho)
 void Extension::RefreshAgents()
 {
 	sys.crowd.Clear();
-#ifdef _WIN32
 	for (const AvoidGroup& g : avoidGroups)
 		for (auto pObj : DarkEdif::ObjectIterator(rhPtr, g.oil, DarkEdif::Selection::All))
 		{
@@ -431,7 +414,6 @@ void Extension::RefreshAgents()
 			a.pathR = PathRadius(ho, sizePercent);                 // what pathfinding uses for this object
 			sys.crowd.Add(a); // Crowd ignores unusable values (not finite, absurd sizes)
 		}
-#endif
 	sys.crowd.Rebuild();
 	sys.UpdateSpacing();
 }
@@ -498,7 +480,6 @@ float Extension::SteerDirection(int fixedA, float ax, float ay, float aRadius, i
 // destroyed or moves to another cell.
 const std::vector<FlowPath::Target>* Extension::InstancesOf(int fixedValue, int& groupId)
 {
-#ifdef _WIN32
 	if (fixedValue == 0 || fixedValue == -1)
 	{
 		FlowLog::Warn("NearestInvalid", "Fixed value %d is not an object: give the Fixed value of any instance of the objects to look for", fixedValue);
@@ -533,19 +514,17 @@ const std::vector<FlowPath::Target>* Extension::InstancesOf(int fixedValue, int&
 		HeaderObject* const ho = obj ? obj->get_rHo() : nullptr;
 		if (!ho)
 			break;
+		n = ho->get_NumNext();
+		if ((ho->get_Flags() & HeaderObjectFlags::Destroyed) != HeaderObjectFlags::None)
+			continue; // (destroyed in this frame, still in the list until the frame ends)
 		FlowPath::Target t;
 		t.id = ho->GetFixedValue();
 		t.x = (float)ho->get_X();
 		t.y = (float)ho->get_Y();
 		list.targets.push_back(t);
-		n = ho->get_NumNext();
 	}
 	instanceLists.push_back(std::move(list));
 	return &instanceLists.back().targets;
-#else
-	(void)fixedValue; (void)groupId;
-	return nullptr;
-#endif
 }
 
 // Shared by the three "nearest" expressions: asking all three for the same objects in one frame costs one lookup each.
@@ -574,16 +553,14 @@ bool Extension::StillFleeing(int fixedValue, float x, float y, float radius, Flo
 	if (it == fleeing.end())
 		return false;
 	FleeState& f = it->second;
-#ifdef _WIN32
 	// Where its threats are now; one that is gone stays where it was last seen
 	for (FlowPath::Target& t : f.threats)
-		if (RunObject* const obj = Runtime.RunObjPtrFromFixed(t.id))
+		if (const auto obj = Runtime.RunObjPtrFromFixed(t.id))
 			if (HeaderObject* const ho = obj->get_rHo())
 			{
 				t.x = (float)ho->get_X();
 				t.y = (float)ho->get_Y();
 			}
-#endif
 	if (f.threats.empty())
 	{
 		fleeing.erase(it);
@@ -608,149 +585,26 @@ bool Extension::StillFleeing(int fixedValue, float x, float y, float radius, Flo
 /// ON-SCREEN DEBUG DRAWING
 ///
 // Fusion only asks an object to draw itself when it is on screen, so while debug drawing is on the (invisible)
-// object is stretched over the visible window every frame. When Fusion then calls Display(), everything is drawn
-// straight onto the game window as filled rectangles: a 1x1 image of each colour, stretched over each rectangle.
-// Objects drawn in front of this object (a higher layer, or in front on the same layer) can cover the drawing.
+// object is stretched over the visible window every frame. When Fusion then calls Display(), what to draw is collected
+// here as filled rectangles, and drawn straight onto the game window by debugPainter (Runtime.cpp). Objects drawn in
+// front of this object (a higher layer, or in front on the same layer) can cover the drawing.
 
-#ifdef _WIN32
 static_assert(DARKEDIF_DISPLAY_TYPE == DARKEDIF_DISPLAY_MANUAL, "Debug drawing needs the manual display type (OEFLAGS SPRITES + MANUAL_DISPLAY_EXT)");
 
 void Extension::DebugCoverWindow()
 {
 	HeaderObject* const ho = rdPtr->get_rHo();
 	const bool on = DebugDrawingOn();
-	const int w = on ? (std::max)(1, rhPtr->rh3.rh3WindowSx) : 1;
-	const int h = on ? (std::max)(1, rhPtr->rh3.rh3WindowSy) : 1;
-	ho->SetSize(w, h);
-	ho->SetPosition(rhPtr->get_WindowX() + ho->get_ImgXSpot(), rhPtr->get_WindowY() + ho->get_ImgYSpot());
-}
-
-// Fusion functions looked up by ordinal in mmfs2.dll, so a runtime without them still loads the extension
-// (the way DarkEdif's own Surface code finds BlitEx).
-using DebugBlitExFn = BOOL(__thiscall*)(cSurface* self, cSurface& dest, float dX, float dY, float scaleX, float scaleY,
-	int sX, int sY, int sW, int sH, LPPOINT center, float angle, BlitMode mode, BlitOp op, LPARAM effectParam, ULONG flags);
-using DebugFxFillFn = BOOL(__thiscall*)(cSurface* self, int x, int y, int w, int h, COLORREF c, BlitMode mode, COLORREF rgbaCoef);
-template<class Fn> static Fn DebugFusionFunction(int ordinal)
-{
-	const HMODULE mmfs2 = GetModuleHandle(_T("mmfs2.dll"));
-	return mmfs2 ? reinterpret_cast<Fn>(GetProcAddress(mmfs2, MAKEINTRESOURCEA(ordinal))) : nullptr;
-}
-static DebugBlitExFn DebugBlitEx() { static const DebugBlitExFn fn = DebugFusionFunction<DebugBlitExFn>(849); return fn; }
-static DebugFxFillFn DebugFxFill() { static const DebugFxFillFn fn = DebugFusionFunction<DebugFxFillFn>(1118); return fn; }
-
-// Ways to draw a rectangle onto the game window. The first frame tries them in this order and keeps the first that works.
-enum DebugMethod { DM_None = 0, DM_FxFill = 1, DM_Brush = 2, DM_SolidFill = 3, DM_Failed = -1 };
-static const char* DebugMethodName(int m)
-{
-	switch (m) {
-	case DM_FxFill: return "filled rectangles (fxFill, see-through)";
-	case DM_Brush: return "stretched 1x1 images";
-	case DM_SolidFill: return "solid filled rectangles (no see-through)";
-	default: return "none";
-	}
-}
-
-// 1x1 images of this colour: coloured in memory (a texture cannot be coloured directly in Direct3D 11), then, for
-// Direct3D, copied into a texture. Made once per colour and reused; failures are remembered too.
-static std::pair<cSurface*, cSurface*> DebugBrush(std::unordered_map<std::uint32_t, std::pair<void*, void*>>& brushes, cSurface* frame, const FlowPath::Rgba& c)
-{
-	const std::uint32_t key = (std::uint32_t)c.r | ((std::uint32_t)c.g << 8) | ((std::uint32_t)c.b << 16);
-	const auto found = brushes.find(key);
-	if (found != brushes.end())
-		return { (cSurface*)found->second.first, (cSurface*)found->second.second };
-
-	const SurfaceDriver driver = (SurfaceDriver)frame->GetDriver();
-	cSurface* mem = nullptr;
-	cSurface* proto = nullptr;
-	if (GetSurfacePrototype(&proto, 24, (int)SurfaceType::Memory, (int)SurfaceDriver::DIB) && proto)
-	{
-		mem = NewSurface();
-		mem->Create(1, 1, proto);
-		if (!mem->IsValid() || !mem->Fill(c.r, c.g, c.b))
-		{
-			FlowLog::Warn("DebugBrushMem", "Debug drawing: could not make a coloured image in memory");
-			DeleteSurface(mem);
-			mem = nullptr;
-		}
-	}
-	cSurface* tex = nullptr;
-	if (mem && driver >= SurfaceDriver::Direct3D9)
-	{
-		proto = nullptr;
-		if (GetSurfacePrototype(&proto, 32, (int)SurfaceType::HWA_ManagedTexture, (int)driver) && proto)
-		{
-			tex = NewSurface();
-			tex->Create(1, 1, proto);
-			if (!tex->IsValid() || !mem->Blit(*tex))
-			{
-				FlowLog::Warn("DebugBrushTex", "Debug drawing: could not copy the coloured image into a texture (display driver %d)", (int)driver);
-				DeleteSurface(tex);
-				tex = nullptr;
-			}
-		}
-	}
-	brushes[key] = { tex, mem };
-	return { tex, mem };
-}
-
-void Extension::DebugFreeBrushes()
-{
-	for (auto& b : debugBrushes)
-	{
-		if (b.second.first) DeleteSurface((cSurface*)b.second.first);
-		if (b.second.second) DeleteSurface((cSurface*)b.second.second);
-	}
-	debugBrushes.clear();
-}
-
-// Draws one rectangle (window coordinates) with the given method; false if Fusion refused.
-static bool DebugFillRect(int method, cSurface* frame, std::unordered_map<std::uint32_t, std::pair<void*, void*>>& brushes,
-	int x, int y, int w, int h, const FlowPath::Rgba& c)
-{
-	const bool opaque = c.a >= 255;
-	const COLORREF rgb = RGB(c.r, c.g, c.b);
-	switch (method)
-	{
-	case DM_FxFill:
-	{
-		const DebugFxFillFn fxFill = DebugFxFill();
-		// rgbaCoef: white keeps the colour, the high byte is the opacity
-		return fxFill && fxFill(frame, x, y, w, h, rgb, BlitMode::BMODE_OPAQUE, 0x00FFFFFFu | ((COLORREF)c.a << 24)) != FALSE;
-	}
-	case DM_Brush:
-	{
-		const auto brush = DebugBrush(brushes, frame, c);
-		// BOP_BLEND: dest = (dest * coef + src * (128 - coef)) / 128, so coef 0 is opaque
-		const BlitOp op = opaque ? BlitOp::BOP_COPY : BlitOp::BOP_BLEND;
-		const LPARAM coef = opaque ? 0 : (LPARAM)(128 - c.a * 128 / 255);
-		const DebugBlitExFn blitEx = DebugBlitEx();
-		if (blitEx && ((SurfaceDriver)frame->GetDriver() >= SurfaceDriver::Direct3D9))
-		{
-			POINT center{ 0, 0 }; // with centre (0, 0) the destination point is the top-left corner
-			for (cSurface* src : { brush.first, brush.second })
-				if (src && blitEx(src, *frame, (float)x, (float)y, (float)w, (float)h, 0, 0, 1, 1, &center, 0.f, BlitMode::BMODE_OPAQUE, op, coef, 0) != FALSE)
-					return true;
-			return false;
-		}
-		return brush.second && brush.second->Stretch(*frame, x, y, w, h, BlitMode::BMODE_OPAQUE, op, coef, 0) != FALSE;
-	}
-	case DM_SolidFill:
-		return frame->Fill(x, y, w, h, rgb) != FALSE;
-	default:
-		return false;
-	}
+	int wx, wy, ww, wh;
+	FusionRuntime::WindowRect(rhPtr, wx, wy, ww, wh);
+	ho->SetSize(on ? (std::max)(1, ww) : 1, on ? (std::max)(1, wh) : 1);
+	ho->SetPosition(wx + ho->get_ImgXSpot(), wy + ho->get_ImgYSpot());
 }
 
 void Extension::DebugDraw()
 {
-	cSurface* const frame = WinGetSurface((int)rhPtr->rhIdEditWin);
-	if (!frame)
-	{
-		FlowLog::Warn("DebugNoFrame", "Debug drawing: could not get the game window's image to draw on");
-		return;
-	}
-	const int wx = rhPtr->get_WindowX(), wy = rhPtr->get_WindowY();
-	const int ww = rhPtr->rh3.rh3WindowSx, wh = rhPtr->rh3.rh3WindowSy;
+	int wx, wy, ww, wh;
+	FusionRuntime::WindowRect(rhPtr, wx, wy, ww, wh);
 	if (ww <= 0 || wh <= 0)
 		return;
 	sys.map.Refresh();
@@ -808,46 +662,5 @@ void Extension::DebugDraw()
 	// The status lines at the top left of the window
 	FlowPath::CollectDebugStatus(sys, wx + 4, wy + 4, fills);
 
-	// The first time, find a way of drawing this Fusion runtime and display mode accept: try each on the first
-	// rectangle until one works (a warning if none does).
-	int drawn = 0, failed = 0;
-	for (const FlowPath::DebugFill& f : fills)
-	{
-		// frame -> window coordinates, cut to the window
-		const int x0 = (std::max)(f.x0 - wx, 0), y0 = (std::max)(f.y0 - wy, 0);
-		const int x1 = (std::min)(f.x1 - wx, ww), y1 = (std::min)(f.y1 - wy, wh);
-		if (x1 <= x0 || y1 <= y0 || f.color.a == 0)
-			continue;
-		if (debugMethod == DM_None)
-		{
-			for (const int m : { DM_FxFill, DM_Brush, DM_SolidFill })
-			{
-				if (DebugFillRect(m, frame, debugBrushes, x0, y0, x1 - x0, y1 - y0, f.color))
-				{
-					debugMethod = m;
-					break;
-				}
-			}
-			if (debugMethod == DM_None)
-			{
-				debugMethod = DM_Failed;
-				FlowLog::Warn("DebugNoMethod", "Debug drawing: none of the ways to draw work in this display mode (driver %d); try Standard or Direct3D 9 to compare", (int)frame->GetDriver());
-			}
-			++drawn;
-			continue;
-		}
-		if (debugMethod == DM_Failed)
-			return;
-		if (DebugFillRect(debugMethod, frame, debugBrushes, x0, y0, x1 - x0, y1 - y0, f.color))
-			++drawn;
-		else
-			++failed;
-	}
-	if (failed)
-		FlowLog::Warn("DebugDrawFail", "Debug drawing: %d of %d rectangles could not be drawn with %s", failed, drawn + failed, DebugMethodName(debugMethod));
+	debugPainter.Draw(rhPtr, fills);
 }
-#else
-void Extension::DebugCoverWindow() {}
-void Extension::DebugDraw() {}
-void Extension::DebugFreeBrushes() {}
-#endif

@@ -487,6 +487,38 @@ namespace FlowPath
 	// first usable cell of the nearest ring that has one; with `closest`, the one nearest by straight distance between
 	// cell centres (a cell at a ring's corner is farther than one in the middle of the next ring's side). Cells are
 	// tried in the same order on every call, so the answer never flickers between equally near cells.
+	// Finds the cells of r that hold an obstacle, for an outside test that can say whether a rectangle (frame pixels)
+	// touches one: Fusion's backdrops, for example. Each cell is tested as its square of pixels, less `inset` pixels on
+	// every side. Big blocks of cells are tested first and only split up where they touch something, so open ground
+	// costs a few tests instead of one per cell (and a map that is all walls about a third more). Calls mark(cx, cy)
+	// for each cell whose own square touches an obstacle.
+	template<class Touches, class Mark>
+	inline void FindObstacleCells(const Map& m, CellRect r, int inset, Touches touches, Mark mark)
+	{
+		r = m.Clip(r);
+		if (!r.Valid()) return;
+		const int cell = (std::max)(1, (int)m.cellSize);
+		inset = (std::min)((std::max)(inset, 0), (cell - 1) / 2);
+		const int size = cell - 2 * inset;
+		auto px = [&](int cx) { return (int)(m.originX + (float)cx * m.cellSize) + inset; };
+		auto py = [&](int cy) { return (int)(m.originY + (float)cy * m.cellSize) + inset; };
+		// The block's rectangle covers the squares of all its cells, so a block that touches nothing holds no obstacle
+		auto block = [&](auto& self, int cx0, int cy0, int cx1, int cy1) -> void {
+			const int x0 = px(cx0), y0 = py(cy0);
+			if (!touches(x0, y0, px(cx1) + size - x0, py(cy1) + size - y0)) return;
+			if (cx0 == cx1 && cy0 == cy1) { mark(cx0, cy0); return; }
+			const int mx = cx0 + (cx1 - cx0) / 2, my = cy0 + (cy1 - cy0) / 2; // split in four (or two, if one cell wide)
+			self(self, cx0, cy0, mx, my);
+			if (mx < cx1) self(self, mx + 1, cy0, cx1, my);
+			if (my < cy1) self(self, cx0, my + 1, mx, cy1);
+			if (mx < cx1 && my < cy1) self(self, mx + 1, my + 1, cx1, cy1);
+		};
+		constexpr int Start = 16; // blocks of 16 x 16 cells to start with
+		for (int cy = r.cy0; cy <= r.cy1; cy += Start)
+			for (int cx = r.cx0; cx <= r.cx1; cx += Start)
+				block(block, cx, cy, (std::min)(cx + Start - 1, r.cx1), (std::min)(cy + Start - 1, r.cy1));
+	}
+
 	template<class Usable>
 	inline bool NearestCell(const Map& m, int& cx, int& cy, int maxRing, Usable usable, bool closest = false)
 	{
