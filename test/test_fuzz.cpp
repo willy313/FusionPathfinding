@@ -5,6 +5,7 @@
 //
 //   g++ -std=c++17 -O1 -fsanitize=address,undefined test/test_fuzz.cpp && ./a.out [seed] [frames]
 #include "../src/FlowField.hpp"
+#include "../src/MaskObstacle.hpp"
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -65,6 +66,9 @@ static void Run(unsigned seed, int frames, double& slowest)
 		const int w = r.Chance(5) ? r.Int(-3, 1) : r.Int(1, 90), h = r.Chance(5) ? r.Int(-3, 1) : r.Int(1, 70);
 		s.ResizeMap(w, h, r.Odd(4.f, 24.f), r.Odd(-50.f, 50.f), r.Odd(-50.f, 50.f));
 	};
+	// Objects added by their collision mask (other extensions), as the extension keeps them
+	std::vector<MaskObstacle> masks(3);
+	std::vector<std::uint8_t> maskBits;
 	newMap();
 	auto px = [&] { return r.Odd(s.map.originX - 40.f, s.map.originX + s.map.width * s.map.cellSize + 40.f); };
 	auto py = [&] { return r.Odd(s.map.originY - 40.f, s.map.originY + s.map.height * s.map.cellSize + 40.f); };
@@ -94,7 +98,41 @@ static void Run(unsigned seed, int frames, double& slowest)
 		if (r.Chance(3)) s.crowdCost = r.Odd(0.f, 10.f);
 
 		// The map changes
-		if (r.Chance(1)) newMap();
+		if (r.Chance(1)) { newMap(); for (MaskObstacle& m : masks) m = MaskObstacle(); } // (a new map forgets them)
+		if (r.Chance(1))
+		{
+			// Another cell size: the map is made again and the masks are put back (as "Set pathfinding resolution")
+			s.SetCellSize(r.Odd((std::max)(2.f, s.map.cellSize * 0.5f), s.map.cellSize * 2.f)); // (about as many cells as before)
+			for (MaskObstacle& m : masks) ReapplyMaskObstacle(s.map, m);
+		}
+		if (r.Chance(8))
+		{
+			// A mask changes or moves, or is removed
+			MaskObstacle& m = masks[(std::size_t)r.Int(0, 2)];
+			if (r.Chance(15)) ForgetMaskObstacle(s.map, m);
+			else
+			{
+				MaskView v;
+				v.width = r.Int(0, 90); v.height = r.Int(0, 90); v.rowBytes = ((v.width + 15) / 16) * 2 + (r.Chance(30) ? 2 : 0);
+				maskBits.assign((std::size_t)v.rowBytes * (std::size_t)(std::max)(v.height, 0) + 1, 0);
+				for (std::uint8_t& b : maskBits) b = r.Chance(40) ? (std::uint8_t)r.Int(0, 255) : 0;
+				v.bits = maskBits.data();
+				UpdateMaskObstacle(s.map, m, v, px(), py());
+			}
+			// (the random removals above can take away a mask's cells too, so only where they are is checked)
+			for (const MaskObstacle& k : masks)
+				for (std::size_t i = 0; i < k.cells.size(); ++i)
+					if (k.cells[i] < 0 || k.cells[i] >= (int)s.map.CellCount() || (i > 0 && k.cells[i] <= k.cells[i - 1]))
+						Fail("a mask obstacle's cells are off the map or not in order", seed, frame);
+		}
+		if (r.Chance(3))
+		{
+			// Reading obstacles in blocks, with an outside test that says yes at random
+			const CellRect area = rect();
+			const int inset = r.Int(-3, 20);
+			FindObstacleCells(s.map, area, inset, [&](int, int, int w, int h) { return w > 0 && h > 0 && r.Chance(60); },
+				[&](int cx, int cy) { if (!s.map.InBounds(cx, cy)) Fail("a cell read in blocks is off the map", seed, frame); s.map.MarkBackdrop(cx, cy); });
+		}
 		if (r.Chance(10)) s.map.AddObjectCells(rect(), r.Chance(70) ? +1 : -1);
 		if (r.Chance(5)) for (int i = 0; i < 20; ++i) s.map.MarkBackdrop(r.Int(-5, s.map.width + 5), r.Int(-5, s.map.height + 5));
 		if (r.Chance(3)) s.map.ClearBackdrops(rect());

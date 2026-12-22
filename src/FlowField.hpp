@@ -672,13 +672,13 @@ namespace FlowPath
 			builtThisFrame += f.Step(map, 0);
 		}
 
-		// Before a calculation of f starts: forgets other fields until what it will take fits in memoryBudget.
-		// Never one used by the current question (f among them); so one question may still need more than the
-		// budget, e.g. a single path larger than it, and then gets it. Returns whether it fits.
-		bool MakeRoom(const Field& f)
+		// Before a calculation of f starts: forgets other fields until what it will take (and `extra` bytes more) fits
+		// in memoryBudget. Never one used by the current question (f among them); so one question may still need more
+		// than the budget, e.g. a single path larger than it, and then gets it. Returns whether it fits.
+		bool MakeRoom(const Field& f, std::size_t extra = 0)
 		{
 			const std::size_t cells = map.CellCount();
-			std::size_t need = cells * f.BuildBytesPerCell() + (f.ready ? 0 : cells * f.KeptBytesPerCell());
+			std::size_t need = extra + cells * f.BuildBytesPerCell() + (f.ready ? 0 : cells * f.KeptBytesPerCell());
 			if (!map.HasCostMap(f.radius)) need += cells * sizeof(float);
 			while (PathMemory() + need > memoryBudget)
 				if (!ForgetOne()) return false;
@@ -932,8 +932,8 @@ namespace FlowPath
 		// Which destination the position leads to (an index into the field's lists, -1 if none).
 		int OwnerAt(const Field& f, float x, float y) const
 		{
-			int cx = ClampX(map.CellX(x)), cy = ClampY(map.CellY(y));
-			if (!f.Usable(map.Index(cx, cy)) && !NearestUsableCell(map, f, cx, cy)) return -1;
+			int cx, cy;
+			if (!StartCell(map, f, x, y, cx, cy)) return -1;
 			return f.owner[map.Index(cx, cy)];
 		}
 
@@ -976,6 +976,10 @@ namespace FlowPath
 			if (threatKey.kind == FieldKind::Nearest) { fleeKey.x = threatKey.x; fleeKey.y = -1; } // (y = -1: never a cell)
 			else { fleeKey.x = threatKey.x; fleeKey.y = threatKey.y; }
 			Field& flee = Get(fleeKey, snapped);
+			// Its starting values are one per cell, made from the threat's field: room for them first (a flee field
+			// for every safe distance and stretch asked for would otherwise pile up while waiting to be worked out)
+			if (FleeNeedsSeeds(flee, threat))
+				MakeRoom(flee, map.CellCount() * sizeof(Seed));
 			PrepareFlee(flee, threat, (float)fs.safeCells, fs.stretch);
 			Build(flee);
 
@@ -1016,10 +1020,15 @@ namespace FlowPath
 		// downhill on that leads away from the threat, around walls and out of dead ends: a dead end only scores well
 		// if it really is far away, and with a larger stretch a route past the threat to open space beats backing into
 		// a corner.
+		// Whether the flee field's starting values are to be made (again) from the threat's field, which is ready.
+		bool FleeNeedsSeeds(const Field& flee, const Field& threat) const
+		{
+			if (flee.hasTarget && flee.sourceBuilds == threat.builds) return false; // already made from this
+			return threat.ready && threat.builtMapVersion == map.version;          // (else wait for the threat's field)
+		}
 		void PrepareFlee(Field& flee, const Field& threat, float safeCells, float k) const
 		{
-			if (flee.hasTarget && flee.sourceBuilds == threat.builds) return;  // already made from this
-			if (!threat.ready || threat.builtMapVersion != map.version) return; // wait for the threat's field
+			if (!FleeNeedsSeeds(flee, threat)) return;
 			const std::vector<float>& D = threat.dist;
 			const std::vector<float>& c = *threat.cost;
 			// Beyond the farthest cell the threat reaches, a larger safe distance only adds the same amount to every
@@ -1050,8 +1059,8 @@ namespace FlowPath
 		// Whether no cell within two cells of (x, y), reachable in a straight line, leads lower on the flee field.
 		bool AtBestSpot(const Field& f, float x, float y) const
 		{
-			int cx = ClampX(map.CellX(x)), cy = ClampY(map.CellY(y));
-			if (!f.Usable(map.Index(cx, cy)) && !NearestUsableCell(map, f, cx, cy)) return false;
+			int cx, cy;
+			if (!StartCell(map, f, x, y, cx, cy)) return false;
 			const float here = f.dist[map.Index(cx, cy)];
 			const auto blocked = [&f](int i) { return f.BlockedAt(i); };
 			for (int dy = -2; dy <= 2; ++dy)

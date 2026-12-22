@@ -13,12 +13,17 @@
 /// CONSTRUCTION, DESTRUCTION AND THE PER-FRAME UPDATE
 ///
 
+#ifdef _WIN32
 Extension::Extension(RunObject* const _rdPtr, const EDITDATA* const edPtr, const CreateObjectInfo* const cobPtr) :
 	rdPtr(_rdPtr), rhPtr(_rdPtr->get_rHo()->get_AdRunHeader()), Runtime(this), FusionDebugger(this)
 #elif defined(__ANDROID__)
 Extension::Extension(const EDITDATA* const edPtr, const jobject javaExtPtr, const CreateObjectInfo* const cobPtr) :
 	javaExtPtr(javaExtPtr, "Extension::javaExtPtr from Extension ctor"),
 	Runtime(this, this->javaExtPtr), FusionDebugger(this)
+#else
+Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const CreateObjectInfo* const cobPtr) :
+	objCExtPtr(objCExtPtr), Runtime(this, objCExtPtr), FusionDebugger(this)
+#endif
 {
 	// The ID numbers are their places in the menus (counted from the top), which is also their order in DarkExt.json
 	// and in Extension.hpp. test/check_signatures.py checks that all three agree.

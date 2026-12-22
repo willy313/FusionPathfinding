@@ -474,6 +474,31 @@ namespace FlowPath
 		}, closest);
 	}
 
+	// The cell a mover at (x, y) starts from on the field: its own cell, or the nearest usable one. Next to a wall a
+	// mover can stand where neither is found (its own cell is too narrow for it and no usable cell is in a straight
+	// line), while the cells around it still lead on (SampleField blends the four cells around a position): then the
+	// nearest usable one of those four. False if there is none.
+	inline bool StartCell(const Map& m, const Field& f, float x, float y, int& cx, int& cy)
+	{
+		cx = (std::min)((std::max)(m.CellX(x), 0), m.width - 1);
+		cy = (std::min)((std::max)(m.CellY(y), 0), m.height - 1);
+		if (f.Usable(m.Index(cx, cy)) || NearestUsableCell(m, f, cx, cy)) return true;
+		// (a position outside the map counts from the nearest point inside it, as in SampleField)
+		x = (std::min)((std::max)(x, m.originX + 0.5f * m.cellSize), m.originX + (m.width - 0.5f) * m.cellSize);
+		y = (std::min)((std::max)(y, m.originY + 0.5f * m.cellSize), m.originY + (m.height - 0.5f) * m.cellSize);
+		const int x0 = (int)std::floor((x - m.originX) / m.cellSize - 0.5f), y0 = (int)std::floor((y - m.originY) / m.cellSize - 0.5f);
+		float best = -1.f;
+		for (int j = 0; j < 2; ++j)
+			for (int i = 0; i < 2; ++i)
+			{
+				const int nx = x0 + i, ny = y0 + j;
+				if (!m.InBounds(nx, ny) || !f.Usable(m.Index(nx, ny))) continue;
+				const float dx = m.CenterX(nx) - x, dy = m.CenterY(ny) - y, d = dx * dx + dy * dy;
+				if (best < 0.f || d < best) { best = d; cx = nx; cy = ny; }
+			}
+		return best >= 0.f;
+	}
+
 	// Where a mover finally heads once it is close: the exact destination, or (when the destination is not usable for
 	// it) the nearest usable spot. System works this out for each kind of field.
 	struct Aim

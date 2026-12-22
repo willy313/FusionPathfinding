@@ -59,8 +59,9 @@ namespace FlowPath
 				if (cx >= m.width) break;
 				if (cx >= 0 && !seen[(std::size_t)cx]) { seen[(std::size_t)cx] = 1; found.push_back(cx); }
 				// on to the first pixel of the next cell (a pixel at least)
-				const float nextEdge = m.originX + (float)((cx < 0 ? -1 : cx) + 1) * m.cellSize;
-				x = (std::max)(x + 1, (int)std::ceil(nextEdge - left - 0.5f));
+				const double nextEdge = (double)m.originX + (double)((cx < 0 ? -1 : cx) + 1) * (double)m.cellSize;
+				const double next = std::ceil(nextEdge - (double)left - 0.5);
+				x = next >= (double)mask.width ? mask.width : (std::max)(x + 1, (int)(std::max)(next, 0.0));
 			}
 		}
 		flush();
