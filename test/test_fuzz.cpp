@@ -244,6 +244,14 @@ static void Run(unsigned seed, int frames, double& slowest)
 					if (!std::isfinite(smp.vec.x) || !std::isfinite(smp.vec.y) || smp.vec.x * smp.vec.x + smp.vec.y * smp.vec.y > 1.0001f)
 						Fail("a direction adjusted for personal space is not finite or not a unit vector", seed, frame);
 				}
+				// ... and freeing an object whose body is stuck
+				if (s.unstick.Note(a.id, a.x, a.y, s.tick) || r.Int(0, 3) == 0)
+				{
+					const float w = r.Odd(0.f, 60.f), h = r.Odd(0.f, 60.f);
+					s.unstick.Help(s.map, a.id, { a.x - w, a.y - h, a.x + w, a.y + h }, directions, s.tick, smp);
+					if (!std::isfinite(smp.vec.x) || !std::isfinite(smp.vec.y) || smp.vec.x * smp.vec.x + smp.vec.y * smp.vec.y > 1.0001f)
+						Fail("the direction for a stuck object is not finite or not a unit vector", seed, frame);
+				}
 				if (!DirectionOk(FormatDirection(smp, directions), directions)) Fail("a direction is out of range", seed, frame);
 			}
 		}

@@ -5,7 +5,7 @@
 //
 // They are implemented in Runtime.cpp: for Windows in full, for other runtimes with simple stand-ins (marked "Other
 // runtimes"). Bringing the extension to another runtime means writing these functions for it; the pathfinding core
-// (PathMap.hpp, PathField.hpp, FlowField.hpp, Crowd.hpp, MaskObstacle.hpp) is plain C++ and needs no change.
+// (PathMap.hpp, PathField.hpp, FlowField.hpp, Crowd.hpp, Unstick.hpp, MaskObstacle.hpp) is plain C++ and needs no change.
 
 #include <cstdint>
 #include <unordered_map>

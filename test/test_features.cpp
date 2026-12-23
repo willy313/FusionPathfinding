@@ -1162,6 +1162,95 @@ int main()
 		CHECK(found == 10000 && ms < 300.0, "1000 objects in a maze too tight for them all find the way out");
 	}
 
+	// ---- Bodies stuck against walls: a movement that cancels the whole step when the body touches a wall (Stop) ----
+	{
+		// Blocks and one-tile ways; an enemy of 14 x 16 px, pathfinder size 50%, from every free spot to several players.
+		// It moves in Fusion's 32 directions. Everyone has to arrive.
+		const char* const level[] = {
+			"####################",
+			"#..................#",
+			"#..................#",
+			"#...##......####...#",
+			"#....##........#...#",
+			"#......#.......#...#",
+			"#....#..#.#.#..#...#",
+			"#.......#..##..#...#",
+			"#...####.#.........#",
+			"#..................#",
+			"#..................#",
+			"####################",
+		};
+		const int tw = 20, th = 12;
+		const auto hits = [&](float x, float y) {
+			const float l = std::floor(x) - 7.f, t = std::floor(y) - 8.f;
+			for (const float yy : { t, t + 8.f, t + 15.f }) for (const float xx : { l, l + 7.f, l + 13.f })
+				if (level[(int)(yy / 32.f)][(int)(xx / 32.f)] == '#') return true;
+			return false;
+		};
+		const auto stuckCount = [&](bool help, float cell, float speed, int& starts) {
+			System s; s.ResizeMap((int)(tw * 32 / cell), (int)(th * 32 / cell), cell, 0.f, 0.f);
+			for (int ty = 0; ty < th; ++ty)
+				for (int tx = 0; tx < tw; ++tx)
+					if (level[ty][tx] == '#') s.map.AddObjectCells(s.map.RectToCells(tx * 32.f, ty * 32.f, tx * 32.f + 32.f, ty * 32.f + 32.f), 1);
+			const Vec2 players[] = { { 300.f, 300.f }, { 208.f, 208.f }, { 80.f, 80.f }, { 336.f, 240.f }, { 580.f, 100.f } };
+			int stuck = 0, id = 0;
+			for (const Vec2 player : players)
+				for (float y0 = 40.f; y0 < th * 32 - 40.f; y0 += 7.f)
+					for (float x0 = 40.f; x0 < tw * 32 - 40.f; x0 += 7.f)
+					{
+						if (hits(x0, y0)) continue;
+						++starts; ++id;
+						float x = x0, y = y0, dir = 0.f, leftX = x0, leftY = y0;
+						int still = 0;
+						while (still < 150)
+						{
+							s.Update();
+							const float px = std::floor(x), py = std::floor(y);
+							if (std::hypot(px - player.x, py - player.y) < 30.f) break;
+							Sample q = s.Query(px, py, player.x, player.y, 5.3f, 7);
+							if (help && q.reachable && !q.atTarget && s.unstick.Note(id, px, py, s.tick))
+								s.unstick.Help(s.map, id, { px - 7.f, py - 8.f, px + 7.f, py + 8.f }, 32, s.tick, q);
+							const float d = FormatDirection(q, 32);
+							if (d >= 0.f) dir = d;
+							const float angle = dir * 0.19634954f, nx = x + std::cos(angle) * speed, ny = y - std::sin(angle) * speed;
+							if (!hits(nx, ny)) { x = nx; y = ny; }
+							if (std::hypot(x - leftX, y - leftY) > 6.f) { leftX = x; leftY = y; still = 0; }
+							else ++still;
+						}
+						if (still >= 150) ++stuck;
+					}
+			return stuck;
+		};
+		char msg[200];
+		for (const float cell : { 8.f, 16.f })
+			for (const float speed : { cell == 8.f ? 3.75f : 1.6f })
+			{
+				int starts = 0, again = 0;
+				const int before = stuckCount(false, cell, speed, starts), after = stuckCount(true, cell, speed, again);
+				std::snprintf(msg, sizeof msg, "cells of %.0f px, speed %.2f: from %d spots %d end stuck against a wall (%d without help)", cell, speed, starts, after, before);
+				CHECK(after == 0 && before > 0, msg);
+			}
+	}
+	{
+		// Only objects that are stuck, and only where a wall is in the way, get another direction
+		Map m; m.Resize(40, 40, 8.f, 0.f, 0.f);
+		Wall(m, 0, 0, 39, 9); m.Refresh();
+		Unsticker u;
+		const Vec2 up{ std::cos(0.2f), -std::sin(0.2f) }; // along the wall above, and a little into it
+		Sample q; q.reachable = true;
+		bool helped = false;
+		for (std::uint64_t t = 1; t <= 200; ++t) helped |= u.Note(1, 20.f + (float)t, 88.f, t);
+		CHECK(!helped, "an object that gets on is never helped");
+		for (std::uint64_t t = 1; t <= 20; ++t) helped = u.Note(2, 100.f, 88.f, t);
+		q.vec = up; u.Help(m, 2, { 93.f, 80.f, 107.f, 96.f }, 32, 20, q);
+		CHECK(helped && q.vec.y > 0.f && q.vec.x >= -1e-3f, "one stuck under a wall is led away from it");
+		for (std::uint64_t t = 1; t <= 20; ++t) u.Note(3, 100.f, 200.f, t);
+		q.vec = up; u.Help(m, 3, { 93.f, 192.f, 107.f, 208.f }, 32, 20, q);
+		CHECK(q.vec.x == up.x && q.vec.y == up.y, "one standing still in the open keeps its direction");
+		u.ForgetIdle(1000);
+		CHECK(u.Count() == 0, "objects that stopped asking are forgotten");
+	}
+
 	printf(fails ? "\n%d FAILED\n" : "\nALL FEATURE TESTS PASSED\n", fails);
 	return fails ? 1 : 0;
 }

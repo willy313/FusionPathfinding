@@ -448,6 +448,15 @@ float Extension::SteerDirection(int fixedA, float ax, float ay, float aRadius, i
 		if (!FlowPath::SeparateWithoutPath(sample, push))
 			FlowPath::ApplyCrowd(sys.map, aRadius, ax, ay, sample, push);
 	}
+	// An object on its way that has not moved for a while: its body is probably stuck against a wall
+	const bool onItsWay = sample.reachable && !sample.atTarget && (sample.vec.x != 0.f || sample.vec.y != 0.f);
+	if (onItsWay && sys.unstick.Note(fixedA, ax, ay, sys.tick))
+	{
+		const auto ro = Runtime.RunObjPtrFromFixed(fixedA);
+		FlowPath::BodyRect body;
+		if (ro && ObjectRect(rhPtr, ro->get_rHo(), body.left, body.top, body.right, body.bottom))
+			sys.unstick.Help(sys.map, fixedA, body, directions, sys.tick, sample);
+	}
 	const float result = FlowPath::FormatDirection(sample, directions);
 	if (result >= 0.f || currentDir < 0)
 		return result;

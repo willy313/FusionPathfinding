@@ -542,6 +542,8 @@ namespace FlowPath
 		// The destination itself is not usable for this mover (it stands in a wall, or somewhere too narrow for this
 		// size), so the path only leads to the nearest usable spot. The mover still gets a direction towards it.
 		bool targetBlocked = false;
+		Vec2 bestWay{ 0.f, 0.f }; // the way of the best of the cells around it, and how far those agree on the direction
+		float agree = 1.f;        // (0 = they cancel out: it is between two equally good ways; 1 = fully). See Unstick.hpp
 		// Fleeing only: far enough from the threat by path (or out of its reach), so there is nothing to run from.
 		bool safe = false;
 		// Fleeing only: how far the object still is from where it runs to (the flee map's value, in pixels). It keeps
@@ -727,6 +729,7 @@ namespace FlowPath
 		if (wsum > 1e-6f) { vx /= wsum; vy /= wsum; dsum /= wsum; }
 		// Exactly between two equally good ways the directions cancel out, and the mover would stand still for ever:
 		// then it takes the way of the best cell.
+		s.bestWay = lowestDir; s.agree = std::sqrt(vx * vx + vy * vy);
 		if (vx * vx + vy * vy < 1e-8f) { vx = lowestDir.x; vy = lowestDir.y; }
 
 		// Is the position inside a blocked cell? Two cases:

@@ -4,6 +4,7 @@
 //  PathMap.hpp        the map: cells, obstacles (backdrops and objects), terrain
 //  PathField.hpp      a path field: the way to a destination from everywhere, for one object size
 //  Crowd.hpp          personal space: objects keeping their distance from each other
+//  Unstick.hpp        freeing objects whose body is stuck against a wall
 //  DebugPictures.hpp  what the on-screen debug drawing shows (rectangles in frame coordinates)
 //  FlowField.hpp      (this file) System: remembers path fields and answers "which way from A to B?"
 //
@@ -25,6 +26,7 @@
 #include "PathMap.hpp"
 #include "PathField.hpp"
 #include "Crowd.hpp"
+#include "Unstick.hpp"
 #include "DebugPictures.hpp"
 
 namespace FlowPath
@@ -135,6 +137,7 @@ namespace FlowPath
 
 		Map map;
 		Crowd crowd;                           // objects with personal space (refreshed every frame by the extension)
+		Unsticker unstick;                     // which objects on their way do not get anywhere, and helping them
 		std::unordered_map<FieldKey, Field, FieldKeyHash> fields; // the remembered destinations
 		std::uint64_t tick = 0;                // frames counted by Update()
 		std::size_t maxFields = 0;             // how many fields to remember at most; 0 = up to 256
@@ -482,6 +485,7 @@ namespace FlowPath
 				it = (it->second.tick + 2 < tick) ? crowdRoutes.erase(it) : std::next(it);
 			for (auto it = spacing.begin(); it != spacing.end();)
 				it = (it->second.seen + 2 < tick) ? spacing.erase(it) : std::next(it);
+			unstick.ForgetIdle(tick);
 			map.Refresh();
 			for (auto it = fields.begin(); it != fields.end();)
 				it = (tick - it->second.lastUsed > idleTicks) ? fields.erase(it) : std::next(it);
