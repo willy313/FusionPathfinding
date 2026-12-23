@@ -328,9 +328,21 @@
 					10,
 					"Path distance to nearest object"
 				],
+				"Separator",
+				[
+					11,
+					"Nearest object",
+					true
+				],
 				[
 					11,
 					"Nearest object by path (Fixed value)"
+				],
+				"Separator",
+				[
+					12,
+					"Destination reached",
+					true
 				],
 				[
 					12,
@@ -339,7 +351,7 @@
 				"Separator",
 				[
 					13,
-					"Is path clear",
+					"Path is clear",
 					true
 				],
 				[
@@ -355,7 +367,7 @@
 				"Map",
 				[
 					15,
-					"Resolution of the pathfinding",
+					"Map size and detail",
 					true
 				],
 				[
@@ -1297,7 +1309,7 @@
 				"Maximum": 600
 			},
 			{
-				"Title": "Debug",
+				"Title": "Pathfinder debug",
 				"Info": "Drawing over the game while it runs, to see what the pathfinding sees.",
 				"Type": "Group"
 			},

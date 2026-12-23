@@ -56,6 +56,18 @@ int main()
 	while (L.Next(seenA, w)) { if (n++ == 0) first = w; }
 	CHECK(n == (int)Log::MaxKept && first == "queued 36", "after a burst of warnings, only the latest MaxKept are given");
 
+	// The frame starts again: a silenced warning is given again
+	const int silenced = L.Count();
+	Warn("test.flood", "same warning again");
+	CHECK(L.Count() == silenced, "a silenced warning stays silent");
+	static std::string shown;
+	L.output = [](const char* text) { shown = text; };
+	L.ForgetRepeats();
+	Warn("test.flood", "same warning again");
+	CHECK(L.Count() == silenced + 1 && L.Last() == "same warning again", "after ForgetRepeats it is given again");
+	CHECK(shown == "same warning again", "and goes to the debug output");
+	L.output = nullptr;
+
 	printf(fails ? "%d FAILURES\n" : "ALL LOGGER TESTS PASSED\n", fails);
 	return fails ? 1 : 0;
 }

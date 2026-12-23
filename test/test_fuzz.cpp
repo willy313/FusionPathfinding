@@ -3,7 +3,7 @@
 // Run under the address and undefined-behaviour sanitizers in CI. Every answer must be finite and in range, no frame
 // may take long, and the memory the core keeps must stay bounded however long it runs.
 //
-//   g++ -std=c++17 -O1 -fsanitize=address,undefined test/test_fuzz.cpp && ./a.out [seed] [frames]
+//   g++ -std=c++17 -O1 -fsanitize=address,undefined test/test_fuzz.cpp && ./a.out [first seed] [frames] [games]
 #include "../src/FlowField.hpp"
 #include "../src/MaskObstacle.hpp"
 #include <chrono>
@@ -77,13 +77,14 @@ static void Run(unsigned seed, int frames, double& slowest)
 	// Objects: Fixed value, position, size. Some come and go.
 	struct Obj { int id; float x, y, radius; bool crowd; };
 	std::vector<Obj> objs;
-	int nextId = 1;
+	int nextId = r.Chance(50) ? 1 : -2000000000; // (Fixed values become negative in a long game)
 	// A game has a few object types, so a few sizes; now and then an odd one
 	const float sizes[] = { 6.f, 10.f, 16.f };
 	auto size = [&] { return r.Chance(10) ? r.Odd(0.f, 30.f) : sizes[r.Int(0, 2)]; };
 	auto spawn = [&] { objs.push_back({ nextId++, px(), py(), size(), r.Chance(50) }); };
 	for (int i = 0; i < 12; ++i) spawn();
 	std::unordered_map<int, FleeProgress> progress;
+	std::unordered_map<int, std::vector<Target>> threatsOf;
 	const int directionsChoices[] = { 4, 8, 16, 32, 360, 0, -5, 1000 };
 
 	for (int frame = 0; frame < frames; ++frame)
@@ -144,7 +145,7 @@ static void Run(unsigned seed, int frames, double& slowest)
 			a.type = s.map.TerrainType(r.Chance(50) ? "Mud" : (r.Chance(50) ? "" : "Road"));
 			if (r.Chance(50)) s.map.AddTerrainArea(a); else s.map.SetTerrain(objs.empty() ? 1 : objs[(std::size_t)r.Int(0, (int)objs.size() - 1)].id, a);
 		}
-		if (r.Chance(2)) s.map.RemoveTerrain(r.Int(-1010, 50));
+		if (r.Chance(2) && !s.map.terrain.empty()) s.map.RemoveTerrain(std::next(s.map.terrain.begin(), r.Int(0, (int)s.map.terrain.size() - 1))->first);
 		if (r.Chance(1)) s.map.ClearTerrain();
 
 		// Objects move, are created and destroyed, change size
@@ -166,6 +167,7 @@ static void Run(unsigned seed, int frames, double& slowest)
 				a.id = o.id; a.x = o.x; a.y = o.y; a.r = r.Chance(2) ? r.Odd(0.f, 30.f) : 10.f; a.pathR = o.radius;
 				a.rMin = r.Chance(30) ? 5.f : -1.f;
 				s.crowd.Add(a);
+				if (r.Chance(2)) s.crowd.Add(a); // (by its type and through a qualifier)
 			}
 		s.crowd.Rebuild();
 		s.UpdateSpacing();
@@ -194,7 +196,22 @@ static void Run(unsigned seed, int frames, double& slowest)
 					if (smp.reachable && nearest == System::NoTarget && !targets.empty()) Fail("a nearest target was reached but not named", seed, frame);
 					break;
 				}
-				case 3: smp = s.QueryFlee(a.x, a.y, b.x, b.y, a.radius, r.Odd(0.f, 500.f), r.Odd(0.f, 12.f), b.id); break;
+				case 3:
+				{
+					// Fleeing as the action does it: the threats it is told about are remembered, also ones that are gone
+					std::vector<Target> seen;
+					if (r.Chance(5)) for (const Obj& t : objs) seen.push_back({ t.id, t.x, t.y });
+					else if (r.Chance(5)) for (int i = 0; i < 300; ++i) seen.push_back({ 1000000 + r.Int(0, 2000), px(), py() }); // (bullets)
+					else seen.push_back({ b.id, b.x, b.y });
+					std::sort(seen.begin(), seen.end(), [](const Target& t, const Target& u) { return t.id < u.id; });
+					std::vector<Target>& known = threatsOf[a.id];
+					AddThreats(known, seen, a.id, a.x, a.y, [&](int id) { return id < 1000000 || r.Chance(50); });
+					if (known.size() > MaxThreats) Fail("too many threats are remembered", seed, frame);
+					for (std::size_t i = 0; i < known.size(); ++i)
+						if (known[i].id == a.id || (i > 0 && known[i].id < known[i - 1].id)) Fail("the threats are not sorted, or hold the object itself", seed, frame);
+					smp = s.QueryFleeMany(a.x, a.y, a.radius, ThreatGroup(known), known, r.Odd(0.f, 500.f), r.Odd(0.f, 12.f));
+					break;
+				}
 				case 4:
 				{
 					std::vector<Target> threats;
@@ -249,7 +266,7 @@ int main(int argc, char** argv)
 {
 	const unsigned firstSeed = argc > 1 ? (unsigned)std::strtoul(argv[1], nullptr, 10) : 1u;
 	const int frames = argc > 2 ? std::atoi(argv[2]) : 400;
-	const int games = argc > 1 ? 1 : 25;
+	const int games = argc > 3 ? std::atoi(argv[3]) : argc > 1 ? 1 : 25; // (arguments: first seed, frames, games)
 	double slowest = 0.0;
 	const auto t0 = std::chrono::steady_clock::now();
 	for (int g = 0; g < games; ++g)

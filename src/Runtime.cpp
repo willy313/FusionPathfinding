@@ -12,6 +12,11 @@
 /// WINDOWS
 ///
 
+void FusionRuntime::DebugOutput(const char* warning)
+{
+	OutputDebugStringA((std::string("Directional pathfinder: ") + warning + "\n").c_str());
+}
+
 void FusionRuntime::FrameSize(RunHeader* rh, int& width, int& height)
 {
 	width = rh->rhLevelSx;
@@ -83,11 +88,12 @@ static bool EntryIsOurs(const kpj* entry)
 	__except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
-// Asks an extension for its collision mask (flags 0: the mask for obstacles). Null if it has none, or the call fails.
-static sMask* AskCollisionMask(const kpj* entry, HeaderObject* ho)
+// Asks an extension for its collision mask (flags 0: the mask for obstacles). Null if it has none, or if the extension
+// crashed while making it (`crashed` is then true): the game goes on without the mask.
+static sMask* AskCollisionMask(const kpj* entry, HeaderObject* ho, bool& crashed)
 {
 	__try { return entry->GetRunObjectCollisionMask ? entry->GetRunObjectCollisionMask(ho, 0) : nullptr; }
-	__except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
+	__except (EXCEPTION_EXECUTE_HANDLER) { crashed = true; return nullptr; }
 }
 
 bool FusionRuntime::CollisionMask(RunHeader* rh, HeaderObject* self, HeaderObject* ho, FlowPath::MaskView& mask, float& left, float& top)
@@ -109,7 +115,11 @@ bool FusionRuntime::CollisionMask(RunHeader* rh, HeaderObject* self, HeaderObjec
 				"masks, so they are added by their rectangle");
 	}
 	const kpj* const entry = ExtensionEntry(rh, ho, entrySize);
-	sMask* const m = entry ? AskCollisionMask(entry, ho) : nullptr;
+	bool crashed = false;
+	sMask* const m = entry ? AskCollisionMask(entry, ho, crashed) : nullptr;
+	if (crashed)
+		FlowLog::Warn("MaskCrash", "Add obstacles: another extension failed while giving the collision mask of object %d, so the object is "
+			"added by its rectangle, or keeps its last mask", ho->GetFixedValue());
 	if (!m || m->mkWidth <= 0 || m->mkHeight <= 0)
 		return false;
 	mask.bits = (const std::uint8_t*)(m + 1); // (the pixels follow the header)
@@ -298,6 +308,9 @@ void FusionRuntime::DebugPainter::Free()
 ///
 /// OTHER RUNTIMES (stand-ins until they are written)
 ///
+
+// Other runtimes: the debug output, through DarkEdif (Android: logcat).
+void FusionRuntime::DebugOutput(const char* warning) { LOGW("Directional pathfinder: %s\n", warning); }
 
 // Other runtimes: the frame's (level's) size. Until then a fixed size, with a warning; "Rebuild map with a custom
 // size" sets the real one.

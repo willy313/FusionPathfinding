@@ -30,6 +30,12 @@ static int Walk(System& s, float x, float y, float bx, float by, float R, float 
 	return -1;
 }
 
+// Everybody touching the clump round the ones in `core`, however little of the room it fills.
+static std::vector<char> Clump(const Crowd& c, const std::vector<char>& core)
+{
+	return c.ReachedByPackedClump(core, std::vector<float>(c.agents.size(), 0.f), [](float) { return 0.f; });
+}
+
 int main()
 {
 	// 1) Wall with a gap: agent must go around.
@@ -585,7 +591,7 @@ int main()
 			const Agent& a = s.crowd.agents[i]; Sample q = s.Query(a.x, a.y, tx, ty, a.pathR);
 			core[i] = q.reachable && q.distance <= reach; inCore += core[i];
 		}
-		std::vector<char> reached = s.crowd.ReachedByClump(core);
+		std::vector<char> reached = Clump(s.crowd, core);
 		int clumped = 0; for (int i = 0; i < N; ++i) clumped += reached[i];
 		printf("      %d units gathered: %d are within %.0f px of the target, %d count as having arrived (farthest clump member %.0f px away)\n", N, inCore, reach, clumped, farthest);
 		CHECK(inCore < N, "(the crowd really did spread out: not everybody is within the distance)");
@@ -593,7 +599,7 @@ int main()
 		CHECK(!reached[N] && !reached[N + 1], "a lone unit far away and one near but not touching the clump have not arrived");
 		fill(u, {});
 		std::vector<char> none(s.crowd.agents.size(), 0);
-		const std::vector<char> nobody = s.crowd.ReachedByClump(none);
+		const std::vector<char> nobody = Clump(s.crowd, none);
 		CHECK(std::count(nobody.begin(), nobody.end(), (char)1) == 0, "without anybody at the destination nobody has arrived");
 	}
 	// 14b) On-screen debug drawing: obstacles become merged red rectangles, only the cells in view are drawn,

@@ -28,6 +28,13 @@ template<class Ask> static Vec2 Walk(float x, float y, int steps, float speed, A
 	return { x, y };
 }
 
+// Fleeing from one threat at (tx, ty)
+static Sample FleeOne(System& s, float ax, float ay, float tx, float ty, float radius, float safeDistance, float stretch)
+{
+	const std::vector<Target> threat = { Target{ 7, tx, ty } };
+	return s.QueryFleeMany(ax, ay, radius, ThreatGroup(threat), threat, safeDistance, stretch);
+}
+
 int main()
 {
 	// ---- Line of sight -------------------------------------------------------------------------------------------
@@ -217,15 +224,15 @@ int main()
 	{
 		System s; s.ResizeMap(60, 40, 16.f, 0.f, 0.f);
 		const float tx = 480.f, ty = 320.f;
-		Sample f = s.QueryFlee(560.f, 340.f, tx, ty, 8.f, 300.f, 1.2f);
+		Sample f = FleeOne(s, 560.f, 340.f, tx, ty, 8.f, 300.f, 1.2f);
 		CHECK(f.reachable && !f.atTarget && Dot(f.vec, 560.f - tx, 340.f - ty) > 0.7f, "in the open, fleeing leads away from the threat");
 		CHECK(std::fabs(f.distance - std::sqrt(80.f * 80.f + 20.f * 20.f)) < 16.f, "the distance is the threat's distance by path");
-		f = s.QueryFlee(900.f, 320.f, tx, ty, 8.f, 300.f, 1.2f);
+		f = FleeOne(s, 900.f, 320.f, tx, ty, 8.f, 300.f, 1.2f);
 		CHECK(f.reachable && f.atTarget && f.vec.x == 0.f && f.vec.y == 0.f, "beyond the safe distance the object is safe: no direction");
 		// Walking away ends at least the safe distance away
-		const Vec2 end = Walk(520.f, 330.f, 3000, 2.f, [&](float x, float y) { return s.QueryFlee(x, y, tx, ty, 8.f, 300.f, 1.2f); });
+		const Vec2 end = Walk(520.f, 330.f, 3000, 2.f, [&](float x, float y) { return FleeOne(s, x, y, tx, ty, 8.f, 300.f, 1.2f); });
 		CHECK(s.fields.size() == 2, "fleeing uses two fields (the threat's and the flee field), shared by everyone of that size");
-		s.QueryFlee(560.f, 340.f, tx, ty, 8.f, 300.f, 2.f);
+		FleeOne(s, 560.f, 340.f, tx, ty, 8.f, 300.f, 2.f);
 		CHECK(s.fields.size() == 3, "a different stretch gets its own flee field");
 		const Sample after = s.Query(end.x, end.y, tx, ty, 8.f);
 		CHECK(after.distance >= 290.f, "a fleeing object ends up at the safe distance");
@@ -235,48 +242,48 @@ int main()
 		System c; c.ResizeMap(60, 9, 16.f, 0.f, 0.f);
 		Wall(c.map, 0, 0, 59, 1); Wall(c.map, 0, 7, 59, 8); // a corridor 5 cells high, closed at both ends by the map edge
 		const float threatX = 40 * 16.f + 8.f, cy = 4 * 16.f + 8.f;
-		const Sample timid = c.QueryFlee(45 * 16.f + 8.f, cy, threatX, cy, 4.f, 0.f, 1.f);
-		const Sample bold = c.QueryFlee(45 * 16.f + 8.f, cy, threatX, cy, 4.f, 0.f, 3.f);
+		const Sample timid = FleeOne(c, 45 * 16.f + 8.f, cy, threatX, cy, 4.f, 0.f, 1.f);
+		const Sample bold = FleeOne(c, 45 * 16.f + 8.f, cy, threatX, cy, 4.f, 0.f, 3.f);
 		CHECK(timid.reachable && timid.vec.x > 0.5f, "stretch 1: straight away from the threat, into the dead end");
 		CHECK(bold.reachable && bold.vec.x < -0.5f, "stretch 3: past the threat, towards the far open end");
 
 		// A safe distance far beyond the map gives the same directions as "as far as possible"
-		const Sample huge = c.QueryFlee(45 * 16.f + 8.f, cy, threatX, cy, 4.f, 1e9f, 3.f);
-		const Sample unlimited = c.QueryFlee(45 * 16.f + 8.f, cy, threatX, cy, 4.f, 0.f, 3.f);
+		const Sample huge = FleeOne(c, 45 * 16.f + 8.f, cy, threatX, cy, 4.f, 1e9f, 3.f);
+		const Sample unlimited = FleeOne(c, 45 * 16.f + 8.f, cy, threatX, cy, 4.f, 0.f, 3.f);
 		CHECK(huge.reachable && Dot(huge.vec, unlimited.vec.x, unlimited.vec.y) > 0.99f, "an enormous safe distance flees like no safe distance");
 
 		// Out of the threat's reach: safe at once
 		System r; r.ResizeMap(40, 30, 16.f, 0.f, 0.f);
 		Wall(r.map, 20, 0, 20, 29);
-		f = r.QueryFlee(100.f, 100.f, 500.f, 100.f, 8.f, 300.f, 1.2f);
+		f = FleeOne(r, 100.f, 100.f, 500.f, 100.f, 8.f, 300.f, 1.2f);
 		CHECK(f.reachable && f.atTarget, "a threat that cannot reach the object: it is safe");
 		// No safe distance: run as far as possible, then stop. Straight away from the threat is the wall two cells to
 		// the left, a spot only a little farther than where it stands; the farthest spot is the bottom left corner.
-		f = r.QueryFlee(400.f, 100.f, 500.f, 100.f, 8.f, 0.f, 1.2f);
+		f = FleeOne(r, 400.f, 100.f, 500.f, 100.f, 8.f, 0.f, 1.2f);
 		CHECK(f.reachable && !f.atTarget && f.vec.y > 0.7f, "no safe distance: flees towards the farthest spot, not into the wall nearby");
-		const Vec2 far = Walk(400.f, 100.f, 600, 2.f, [&](float x, float y) { return r.QueryFlee(x, y, 500.f, 100.f, 8.f, 0.f, 1.2f); });
+		const Vec2 far = Walk(400.f, 100.f, 600, 2.f, [&](float x, float y) { return FleeOne(r, x, y, 500.f, 100.f, 8.f, 0.f, 1.2f); });
 		CHECK(far.x < 380.f && far.y > 440.f, "and stops there");
 		// Odd input
-		CHECK(!r.QueryFlee(NaN, 100.f, 500.f, 100.f, 8.f, 300.f, 1.2f).reachable, "a position that is not a number gives no direction");
-		f = r.QueryFlee(400.f, 100.f, 500.f, 100.f, 8.f, NaN, NaN);
+		CHECK(!FleeOne(r, NaN, 100.f, 500.f, 100.f, 8.f, 300.f, 1.2f).reachable, "a position that is not a number gives no direction");
+		f = FleeOne(r, 400.f, 100.f, 500.f, 100.f, 8.f, NaN, NaN);
 		CHECK(std::isfinite(f.vec.x) && std::isfinite(f.vec.y), "a safe distance or stretch that is not a number is handled");
-		f = r.QueryFlee(400.f, 100.f, 500.f, 100.f, 8.f, 1e30f, 1e30f);
+		f = FleeOne(r, 400.f, 100.f, 500.f, 100.f, 8.f, 1e30f, 1e30f);
 		CHECK(std::isfinite(f.vec.x) && std::isfinite(f.vec.y), "an enormous safe distance or stretch is handled");
 		// A fully blocked map
 		System full; full.ResizeMap(50, 50, 16.f, 0.f, 0.f);
 		Wall(full.map, 0, 0, 49, 49);
 		const auto t0 = std::chrono::steady_clock::now();
-		f = full.QueryFlee(100.f, 100.f, 300.f, 300.f, 8.f, 200.f, 1.5f);
+		f = FleeOne(full, 100.f, 100.f, 300.f, 300.f, 8.f, 200.f, 1.5f);
 		CHECK(Ms(t0) < 50.0 && std::isfinite(f.vec.x), "fleeing on a fully blocked map is quick and harmless");
 		// Spread over frames
 		System b; b.ResizeMap(60, 40, 16.f, 0.f, 0.f); b.cellsPerFrame = 500;
 		bool later = false;
-		for (int i = 0; i < 40 && !later; ++i) { b.Update(); const Sample x = b.QueryFlee(560.f, 340.f, tx, ty, 8.f, 300.f, 1.2f); later = x.reachable && x.vec.x > 0.5f; }
+		for (int i = 0; i < 40 && !later; ++i) { b.Update(); const Sample x = FleeOne(b, 560.f, 340.f, tx, ty, 8.f, 300.f, 1.2f); later = x.reachable && x.vec.x > 0.5f; }
 		CHECK(later, "with a limit on cells per frame the flee direction is ready after a few frames");
 		// Cost on a larger map
 		System big; big.ResizeMap(300, 200, 8.f, 0.f, 0.f);
 		const auto t1 = std::chrono::steady_clock::now();
-		big.QueryFlee(1200.f, 800.f, 1100.f, 800.f, 6.f, 0.f, 1.5f);
+		FleeOne(big, 1200.f, 800.f, 1100.f, 800.f, 6.f, 0.f, 1.5f);
 		const double ms = Ms(t1);
 		printf("      flee field on a 300x200 map: %.2f ms\n", ms);
 		CHECK(ms < 200.0, "a flee field on a 300x200 map is quick");
@@ -289,7 +296,7 @@ int main()
 		std::vector<Target> grenades = { { 1, 300.f, 320.f }, { 2, 660.f, 320.f } };
 		Sample f = s.QueryFleeMany(480.f, 330.f, 8.f, 3, grenades, 400.f, 1.2f);
 		CHECK(f.reachable && !f.safe && std::fabs(f.vec.y) > 0.7f, "between two threats, fleeing leads away from both");
-		const Sample one = s.QueryFlee(420.f, 330.f, 300.f, 320.f, 8.f, 400.f, 1.2f);
+		const Sample one = FleeOne(s, 420.f, 330.f, 300.f, 320.f, 8.f, 400.f, 1.2f);
 		CHECK(one.reachable && one.vec.x > 0.5f, "(with one threat only it would run straight towards the other)");
 		f = s.QueryFleeMany(480.f, 30.f, 8.f, 3, grenades, 100.f, 1.2f);
 		CHECK(f.safe && f.vec.x == 0.f && f.vec.y == 0.f, "far from every threat: safe");
@@ -935,6 +942,146 @@ int main()
 		for (int i = 0; i < 10; ++i) UpdateMaskObstacle(s.map, map, big.View(), 0.f, 0.f);
 		printf("      a 4000 x 4000 px mask: %.1f ms to read, %.2f ms to check when unchanged\n", first, Ms(t0) / 10.0);
 		CHECK(map.cells.size() == 125u * 250u, "a mask the size of a big tile map gives the cells of its walls");
+	}
+
+	// ---- The threats an object flees from ----
+	{
+		const auto alive = [](int) { return true; };
+		const auto crowdOf = [](int n) { std::vector<Target> t; for (int i = 0; i < n; ++i) t.push_back({ 100 + i, 40.f + (float)(i % 40) * 20.f, 40.f + (float)(i / 40) * 40.f }); return t; };
+		char msg[200];
+		for (int n : { 1, 32, 33, 40, 60, 256, 257, 400 })
+		{
+			// The same threats every frame, as with "can see: flee" every frame: the set must settle at once
+			std::vector<Target> known; const std::vector<Target> seen = crowdOf(n);
+			int changes = 0; std::set<int> groups;
+			for (int f = 0; f < 60; ++f) { changes += AddThreats(known, seen, 1, 50.f, 50.f, alive); groups.insert(ThreatGroup(known)); }
+			std::snprintf(msg, sizeof msg, "%d threats, given again every frame: the set is made once (%d changes, %d groups, %d kept)", n, changes, (int)groups.size(), (int)known.size());
+			CHECK(changes == 1 && groups.size() == 1 && known.size() == (std::min)((std::size_t)n, MaxThreats), msg);
+		}
+		// More than the most: the nearest are kept, and one more only comes in when it is clearly nearer
+		std::vector<Target> known; const std::vector<Target> many = crowdOf(400);
+		AddThreats(known, many, 1, 40.f, 40.f, alive);
+		const auto has = [&](int id) { return std::any_of(known.begin(), known.end(), [&](const Target& t) { return t.id == id; }); };
+		CHECK(has(100) && !has(499), "of 400 threats the nearest are kept");
+		CHECK(!AddThreats(known, { Target{ 900, 2000.f, 2000.f } }, 1, 40.f, 40.f, alive) && !has(900), "a far threat does not push out a nearer one");
+		CHECK(AddThreats(known, { Target{ 901, 45.f, 40.f } }, 1, 40.f, 40.f, alive) && has(901) && known.size() == MaxThreats, "a much nearer one comes in");
+		// Threats that are gone
+		known.clear();
+		AddThreats(known, crowdOf(20), 1, 0.f, 0.f, alive);
+		const auto gone = [](int id) { return id >= 900; };
+		AddThreats(known, { Target{ 910, 5.f, 5.f } }, 1, 0.f, 0.f, gone);
+		CHECK(known.size() == 21, "a few threats that are gone are kept: the object still runs from where they were");
+		std::vector<Target> bullets; for (int i = 0; i < 15; ++i) bullets.push_back({ 920 + i, 5.f, 5.f });
+		AddThreats(known, bullets, 1, 0.f, 0.f, gone);
+		CHECK(known.size() == 16, "with more than 32, the ones that are gone are forgotten");
+		known.clear();
+		CHECK(!AddThreats(known, { Target{ 5, 1.f, 1.f } }, 5, 1.f, 1.f, alive) && known.empty(), "an object never flees from itself");
+		known.clear();
+		std::vector<Target> odd = crowdOf(300); odd[3].x = NaN; odd[7].y = Inf;
+		AddThreats(known, odd, 1, NaN, 0.f, alive);
+		CHECK(known.size() == MaxThreats, "positions that are not numbers do no harm");
+		// Two objects told about the same threats in another order share one calculation
+		std::vector<Target> a, b; const std::vector<Target> t = crowdOf(6);
+		AddThreats(a, { t[0], t[1], t[2], t[3] }, 1, 0.f, 0.f, alive); AddThreats(a, { t[4], t[5] }, 1, 0.f, 0.f, alive);
+		AddThreats(b, { t[4], t[5] }, 2, 0.f, 0.f, alive); AddThreats(b, { t[0], t[1], t[2], t[3] }, 2, 0.f, 0.f, alive);
+		CHECK(ThreatGroup(a) == ThreatGroup(b), "the same threats, given in another order, are one group");
+	}
+
+	// ---- An object with personal space both by its own type and through a qualifier ----
+	{
+		Crowd once, twice;
+		Agent a; a.id = 5; a.x = 100.f; a.y = 100.f; a.r = 14.f;
+		Agent b; b.id = -9; b.x = 112.f; b.y = 100.f; b.r = 14.f;
+		once.Add(a); once.Add(b); once.Rebuild();
+		Agent bAgain = b; bAgain.r = 40.f;
+		twice.Add(a); twice.Add(b); twice.Add(bAgain); twice.Add(a); twice.Rebuild();
+		const Vec2 p = once.Separation(*once.Find(5)), q = twice.Separation(*twice.Find(5));
+		CHECK(twice.agents.size() == 2 && twice.Find(-9)->r == 14.f, "an object added twice counts once, as it was added first");
+		CHECK(p.x == q.x && p.y == q.y && p.x < 0.f, "and its neighbours are pushed as hard as by one");
+		twice.Rebuild();
+		CHECK(twice.agents.size() == 2, "and stays so");
+	}
+
+	// ---- Terrain of objects whose Fixed value is negative (after 32767 objects were created) ----
+	{
+		System s; s.ResizeMap(50, 50, 16.f, 0.f, 0.f);
+		const int fixed = (int)((40000u << 16) | 5u);
+		TerrainArea a; a.x0 = 0.f; a.y0 = 0.f; a.x1 = 100.f; a.y1 = 100.f; a.multiplier = 2.f; a.type = s.map.TerrainType("mud");
+		s.map.SetTerrain(fixed, a);
+		CHECK(fixed < 0 && s.map.PositionAreaCount() == 0, "an object with a negative Fixed value is not taken for an area given by position");
+		const auto key = s.map.AddTerrainArea(a);
+		CHECK(Map::IsPositionArea(key) && s.map.terrain.size() == 2 && s.map.PositionAreaCount() == 1, "the same rectangle by position is an area of its own");
+		for (int i = 0; i < 1500; ++i) { a.x0 = (float)i; s.map.AddTerrainArea(a); }
+		CHECK(s.map.terrain.count(fixed) == 1 && s.map.PositionAreaCount() == Map::MaxPositionAreas, "many areas by position never replace the object's");
+		CHECK(!Map::IsPositionArea((std::numeric_limits<int>::min)()) && !Map::IsPositionArea(-1), "whatever its Fixed value");
+		s.map.RemoveTerrain(fixed);
+		CHECK(s.map.terrain.count(fixed) == 0, "and it is removed by its Fixed value");
+	}
+
+	// ---- A crowd on its way: the way round it is not worked out again for every step of the farthest one ----
+	{
+		System s; s.ResizeMap(240, 160, 16.f, 0.f, 0.f);
+		std::vector<Vec2> u;
+		unsigned seed = 3; const auto rnd = [&seed](float lo, float hi) { seed = seed * 1103515245u + 12345u; return lo + (hi - lo) * (float)((seed >> 16) & 0x7fff) / 32767.f; };
+		for (int i = 0; i < 200; ++i) u.push_back({ rnd(50.f, 3790.f), rnd(50.f, 2510.f) });
+		std::unordered_map<FieldKey, std::uint32_t, FieldKeyHash> before; int builds = 0; std::size_t most = 0; double mb = 0.0;
+		for (int f = 0; f < 600; ++f)
+		{
+			s.crowd.Clear();
+			for (int i = 0; i < 200; ++i) { Agent a; a.id = 100 + i; a.x = u[i].x; a.y = u[i].y; a.r = 14.f; a.rMin = 8.f; a.pathR = 10.f; s.crowd.Add(a); }
+			s.crowd.Rebuild(); s.UpdateSpacing(); s.Update();
+			const std::vector<char> reached = s.CrowdReached(1920.f, 1280.f, 7, 25.f);
+			for (int i = 0; i < 200; ++i)
+			{
+				if (reached[i]) continue;
+				Sample q = s.Query(u[i].x, u[i].y, 1920.f, 1280.f, 10.f, 7);
+				ApplyCrowd(s.map, 10.f, u[i].x, u[i].y, q, s.crowd.Separation(*s.crowd.Find(100 + i)));
+				u[i].x += q.vec.x * 2.f; u[i].y += q.vec.y * 2.f;
+			}
+			for (const auto& kv : s.fields) { std::uint32_t& b = before[kv.first]; builds += (int)(kv.second.builds - (kv.second.builds >= b ? b : 0)); b = kv.second.builds; }
+			most = (std::max)(most, s.fields.size()); mb = (std::max)(mb, s.PathMemory() / 1048576.0);
+		}
+		char msg[200];
+		std::snprintf(msg, sizeof msg, "200 enemies heading for one target: %d paths kept, %d calculations in 600 frames, %.1f MB", (int)most, builds, mb);
+		CHECK(most <= 4 && builds <= 62 && mb < 5.0, msg);
+	}
+
+	// ---- Paths by the thousand: nothing is left behind of the ones forgotten ----
+	{
+		System s; s.ResizeMap(60, 40, 16.f, 0.f, 0.f); s.maxFields = 8;
+		bool ok = true;
+		for (int f = 0; f < 3000; ++f)
+		{
+			s.Update();
+			ok = ok && FleeOne(s, 100.f, 100.f, 400.f, 300.f, 10.f, (float)(100 + f), 1.f).reachable;
+			ok = ok && s.fields.size() <= 8;
+		}
+		s.Update();
+		CHECK(ok && s.StandInCount() <= s.fields.size(), "3000 different safe distances: only as many stand-ins as paths");
+	}
+
+	// ---- The room round the destination, counted once per path, is what a fresh count gives ----
+	{
+		System s; s.ResizeMap(50, 40, 16.f, 0.f, 0.f);
+		Wall(s.map, 20, 5, 20, 34); Wall(s.map, 5, 20, 30, 20);
+		bool same = true;
+		for (int round = 0; round < 3; ++round)
+		{
+			Field& f = *s.Acquire(200.f, 100.f, 10.f);
+			for (float half : { 3.f, 1.f, 10.f, 200.f, 40.f, 5000.f, 7.f })
+			{
+				const std::vector<std::uint32_t>& got = f.CellsWithin(half);
+				for (float d = 0.f; d <= half; d += 1.f)
+				{
+					std::uint32_t n = 0;
+					for (std::size_t i = 0; i < f.dist.size(); ++i) n += f.Usable((int)i) && std::floor(f.length[i] * 2.f) <= d;
+					same = same && n == got[(std::size_t)(std::min)(d, (float)(got.size() - 1))];
+					if (d > 400.f) break;
+				}
+			}
+			Wall(s.map, 30 + round, 0, 30 + round, 10); // (the map changes: worked out again, and counted again)
+		}
+		CHECK(same, "the table of the room near the destination is right, also after the map changed");
 	}
 
 	printf(fails ? "\n%d FAILED\n" : "\nALL FEATURE TESTS PASSED\n", fails);

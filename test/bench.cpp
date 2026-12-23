@@ -16,6 +16,12 @@ static void Scatter(System& s, int percent, unsigned seed)
 	s.map.Refresh();
 }
 
+// Everybody touching the clump round the ones in `core`, however little of the room it fills.
+static std::vector<char> Clump(const Crowd& c, const std::vector<char>& core)
+{
+	return c.ReachedByPackedClump(core, std::vector<float>(c.agents.size(), 0.f), [](float) { return 0.f; });
+}
+
 int main()
 {
 	printf("== A. Building one field, 8%% obstacles, radius 16 ==\n");
@@ -116,7 +122,7 @@ int main()
 		{
 			std::vector<char> core(s.crowd.agents.size(), 0);
 			for (size_t i = 0; i < core.size(); ++i) { const Agent& a = s.crowd.agents[i]; Sample q = s.Query(a.x, a.y, tx, ty, a.pathR); core[i] = q.reachable && q.distance <= 30.f; }
-			std::vector<char> r = s.crowd.ReachedByClump(core);
+			std::vector<char> r = Clump(s.crowd, core);
 			reachedCount = 0; for (char c : r) reachedCount += c;
 		}
 		printf("  %4d units: %.3f ms per tick (%zu of them count as arrived)\n", n, Ms(t0, Clock::now()) / frames, reachedCount);

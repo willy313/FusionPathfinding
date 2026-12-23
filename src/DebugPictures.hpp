@@ -1,6 +1,6 @@
 #pragma once
 // The on-screen debug drawing: how the extension sees the frame, as lists of coloured rectangles in frame
-// coordinates (drawn onto the game window by Extension.cpp).
+// coordinates (drawn onto the game window by FusionRuntime::DebugPainter in Runtime.cpp).
 
 #include "PathMap.hpp"
 #include <cstdio>

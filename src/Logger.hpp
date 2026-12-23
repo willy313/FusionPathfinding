@@ -3,8 +3,9 @@
 // with no instances, a layer that does not exist, a value out of range), so the extension says so itself:
 //
 //  - the latest warning is shown in Fusion's debugger, under this object ("Last warning"),
-//  - every warning also goes to the debugger output (Windows: OutputDebugString, seen in Visual Studio or DebugView),
-//  - the same warning is passed on at most MaxRepeats times, so one that happens every frame cannot flood anything,
+//  - every warning also goes to the runtime's debug output (Log::output, set to FusionRuntime::DebugOutput),
+//  - the same warning is passed on at most MaxRepeats times, so one that happens every frame cannot flood anything
+//    (counted afresh when a pathfinder object is created, so after a restart of the frame it is given again),
 //  - the latest MaxKept warnings are kept, so each pathfinder object can trigger "On warning" once for every one of
 //    them (Next), from its own frame handler.
 //
@@ -40,10 +41,12 @@ namespace FlowLog
 			++count;
 			kept.push_back(last);
 			if (kept.size() > MaxKept) kept.pop_front();
-#ifdef _WIN32
-			OutputDebugStringA(("Directional pathfinder: " + last + "\n").c_str());
-#endif
+			if (output) output(last.c_str());
 		}
+		void (*output)(const char* warning) = nullptr; // where each warning goes as well (null = nowhere)
+
+		// Lets warnings that were silenced through again.
+		void ForgetRepeats() { repeats.clear(); }
 
 		const std::string& Last() const { return last; } // the latest warning ("" if there was none)
 		int Count() const { return count; }               // warnings passed on so far

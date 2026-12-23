@@ -91,15 +91,15 @@ namespace FlowPath
 		std::vector<std::uint8_t> backdrop;     // cells holding a backdrop obstacle
 		std::vector<std::uint8_t> obstacle;     // cells holding any obstacle (a backdrop or an object)
 		std::vector<float> wallDistance;        // pixels from a cell's centre to the nearest obstacle (0 inside one, Inf if there are none)
-		// Terrain areas, by key (an object's Fixed value, or a negative key for an area given by position), with the
-		// order they were added in (the last one added wins where they overlap)
-		std::unordered_map<int, std::pair<TerrainArea, std::uint64_t>> terrain;
+		// Terrain areas, by key (an object's Fixed value, or the key of an area given by position; see IsPositionArea),
+		// with the order they were added in (the last one added wins where they overlap)
+		using TerrainKey = std::int64_t;
+		std::unordered_map<TerrainKey, std::pair<TerrainArea, std::uint64_t>> terrain;
 		std::vector<float> terrainCost;         // cost multiplier per cell (empty when there is no terrain)
 		std::vector<std::uint16_t> terrainType; // terrain number per cell (0 = none; empty when there is no terrain)
 		std::uint32_t version = 0;              // bumped whenever obstacles or terrain really change
 
-		// Resizes the map and removes everything on it. Sizes are kept within the limits above (see Resized()).
-		// A new, empty map of w x h cells of `cell` pixels. If that is more than MaxCells (or MaxSide) cells, the cells
+		// Makes this a new, empty map of w x h cells of `cell` pixels. If that is more than MaxCells (or MaxSide) cells, the cells
 		// are made bigger (the smallest whole number of pixels that fits) and fewer, so the map covers the same area:
 		// cellSize then differs from `cell` (requestedCellSize keeps what was asked for).
 		void Resize(int w, int h, float cell, float ox, float oy)
@@ -127,10 +127,25 @@ namespace FlowPath
 			originX = (std::min)((std::max)(SafeCoordinate(ox), -MaxOrigin), MaxOrigin);
 			originY = (std::min)((std::max)(SafeCoordinate(oy), -MaxOrigin), MaxOrigin);
 			const std::size_t n = CellCount();
-			objectCount.assign(n, 0);
-			backdrop.assign(n, 0);
-			obstacle.assign(n, 0);
-			wallDistance.assign(n, Inf);
+			const auto clearCells = [this](std::size_t count) {
+				objectCount.assign(count, 0);
+				backdrop.assign(count, 0);
+				obstacle.assign(count, 0);
+				wallDistance.assign(count, Inf);
+			};
+			try { clearCells(n); }
+			catch (...)
+			{
+				// Out of memory: leave a map of one cell, which is safe to use, before passing the error on
+				width = height = 1;
+				clearCells(1);
+				terrain.clear(); terrainCost.clear(); terrainType.clear();
+				costCache.clear();
+				obstaclesChanged = terrainChanged = false;
+				obstacleCount = 0;
+				++version;
+				throw;
+			}
 			terrain.clear();
 			terrainCost.clear();
 			terrainType.clear();
@@ -205,14 +220,14 @@ namespace FlowPath
 		// Cost of crossing a cell (1 = normal) for a mover of this radius: near walls, times the terrain's multiplier.
 		float CostFor(int idx, float radius) const { return (1.f + WallExtraFor(idx, radius)) * TerrainCostFor(idx); }
 
-		// The cost of every cell for a mover of this radius (Inf = it cannot go there). Shared by all paths for that
-		// size; made on first use after each change. A few are kept for sizes no path uses at the moment (up to 8, and
-		// no more than about 16 MB of them); the rest are let go, so objects that change size all the time do not pile
-		// them up (each is 4 bytes per cell).
 		// Whether the cost table for this radius is already made (for the current map)
 		bool HasCostMap(float radius) const { return costCacheVersion == version && costCache.count(std::lround(radius * 8.f)) != 0; }
 		// Calls f with each table of cell costs kept for later use (see System::PathMemory in FlowField.hpp).
 		template<class F> void ForEachCostTable(F f) const { for (const auto& kv : costCache) f(kv.second.get()); }
+		// The cost of every cell for a mover of this radius (Inf = it cannot go there). Shared by all paths for that
+		// size; made on first use after each change. A few are kept for sizes no path uses at the moment (up to 8, and
+		// no more than about 16 MB of them); the rest are let go, so objects that change size all the time do not pile
+		// them up (each is 4 bytes per cell).
 		std::shared_ptr<const std::vector<float>> CostMap(float radius) const
 		{
 			if (costCacheVersion != version) { costCache.clear(); costCacheVersion = version; }
@@ -324,9 +339,13 @@ namespace FlowPath
 			static const std::string none;
 			return type >= 1 && (std::size_t)type <= terrainNames.size() ? terrainNames[(std::size_t)type - 1] : none;
 		}
+		// Whether a terrain key is that of an area given by position. An object's key is its Fixed value, which can be any
+		// int: Fusion's Fixed values become negative once a frame has created more than 32767 objects. The keys of
+		// areas given by position are below all of those.
+		static bool IsPositionArea(TerrainKey key) { return key < (TerrainKey)(std::numeric_limits<std::int32_t>::min)(); }
 		// Adds terrain, or moves and changes the area with this key (it then counts as added last). The multiplier is
 		// kept within MinTerrain..MaxTerrain (not a number: 1).
-		void SetTerrain(int key, TerrainArea a)
+		void SetTerrain(TerrainKey key, TerrainArea a)
 		{
 			a.multiplier = std::isfinite(a.multiplier) ? (std::min)((std::max)(a.multiplier, MinTerrain), MaxTerrain) : (std::isnan(a.multiplier) ? 1.f : MaxTerrain);
 			const auto it = terrain.find(key);
@@ -338,14 +357,14 @@ namespace FlowPath
 		// (so it can be done every frame). Returns its key.
 		// At most MaxPositionAreas are kept: past that, a new rectangle takes the place of the one changed longest ago.
 		static constexpr std::size_t MaxPositionAreas = 1000;
-		int AddTerrainArea(const TerrainArea& a)
+		TerrainKey AddTerrainArea(const TerrainArea& a)
 		{
 			std::size_t count = 0;
-			int oldestKey = 0;
+			TerrainKey oldestKey = 0;
 			std::uint64_t oldest = ~0ull;
 			for (const auto& kv : terrain)
 			{
-				if (kv.first >= 0) continue; // (the areas of objects are not given by position)
+				if (!IsPositionArea(kv.first)) continue;
 				if (kv.second.first.x0 == a.x0 && kv.second.first.y0 == a.y0 && kv.second.first.x1 == a.x1 && kv.second.first.y1 == a.y1)
 				{
 					SetTerrain(kv.first, a);
@@ -359,17 +378,17 @@ namespace FlowPath
 				SetTerrain(oldestKey, a);
 				return oldestKey;
 			}
-			const int key = nextAreaKey--;
+			const TerrainKey key = nextAreaKey--;
 			SetTerrain(key, a);
 			return key;
 		}
 		std::size_t PositionAreaCount() const
 		{
 			std::size_t n = 0;
-			for (const auto& kv : terrain) n += kv.first < 0 ? 1 : 0;
+			for (const auto& kv : terrain) n += IsPositionArea(kv.first) ? 1 : 0;
 			return n;
 		}
-		void RemoveTerrain(int key) { if (terrain.erase(key)) terrainChanged = true; }
+		void RemoveTerrain(TerrainKey key) { if (terrain.erase(key)) terrainChanged = true; }
 		void ClearTerrain() { if (!terrain.empty()) { terrain.clear(); terrainChanged = true; } }
 
 		// Works out whatever changed. Cheap when nothing did.
@@ -387,7 +406,7 @@ namespace FlowPath
 		mutable std::uint32_t costCacheVersion = 0;
 		bool obstaclesChanged = false, terrainChanged = false;
 		int obstacleCount = 0;
-		int nextAreaKey = -1000;
+		TerrainKey nextAreaKey = (TerrainKey)(std::numeric_limits<std::int32_t>::min)() - 1; // (see IsPositionArea)
 		std::uint64_t terrainOrder = 0;
 		std::vector<std::string> terrainNames; // terrain number n is terrainNames[n - 1]
 
@@ -482,11 +501,6 @@ namespace FlowPath
 		}
 	};
 
-	// A usable cell near (cx, cy), searching square rings outwards up to `maxRing` cells away. Only the cells on each
-	// ring are looked at, so even a search of the whole map costs no more than one look at each cell. By default the
-	// first usable cell of the nearest ring that has one; with `closest`, the one nearest by straight distance between
-	// cell centres (a cell at a ring's corner is farther than one in the middle of the next ring's side). Cells are
-	// tried in the same order on every call, so the answer never flickers between equally near cells.
 	// Finds the cells of r that hold an obstacle, for an outside test that can say whether a rectangle (frame pixels)
 	// touches one: Fusion's backdrops, for example. Each cell is tested as its square of pixels, less `inset` pixels on
 	// every side. Big blocks of cells are tested first and only split up where they touch something, so open ground
@@ -519,6 +533,11 @@ namespace FlowPath
 				block(block, cx, cy, (std::min)(cx + Start - 1, r.cx1), (std::min)(cy + Start - 1, r.cy1));
 	}
 
+	// A usable cell near (cx, cy), searching square rings outwards up to `maxRing` cells away. Only the cells on each
+	// ring are looked at, so even a search of the whole map costs no more than one look at each cell. By default the
+	// first usable cell of the nearest ring that has one; with `closest`, the one nearest by straight distance between
+	// cell centres (a cell at a ring's corner is farther than one in the middle of the next ring's side). Cells are
+	// tried in the same order on every call, so the answer never flickers between equally near cells.
 	template<class Usable>
 	inline bool NearestCell(const Map& m, int& cx, int& cy, int maxRing, Usable usable, bool closest = false)
 	{

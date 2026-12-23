@@ -16,6 +16,9 @@ namespace FlowPath { struct MaskView; struct DebugFill; }
 
 namespace FusionRuntime
 {
+	// Writes a warning to the debug output, for the developer (Windows: seen in Visual Studio or DebugView). Never a file.
+	void DebugOutput(const char* warning);
+
 	// The frame's size in pixels (the whole level, not just the window).
 	void FrameSize(RunHeader* rh, int& width, int& height);
 

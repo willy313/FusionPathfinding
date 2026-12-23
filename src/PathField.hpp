@@ -18,7 +18,7 @@ namespace FlowPath
 	//  Single:  one destination cell.
 	//  Nearest: several destinations at once (all instances of an object); each cell leads to whichever is nearest by
 	//           path, and remembers which one that is.
-	//  Flee:    away from a threat: built from the threat's own field (see System::QueryFlee in FlowField.hpp).
+	//  Flee:    away from a threat: built from the threat's own field (see System::QueryFleeMany in FlowField.hpp).
 	enum class FieldKind : std::uint8_t { Single, Nearest, Flee };
 
 	// A cell a field grows from, with its starting cost (0 for a destination) and, for Nearest, which object it is.
@@ -92,6 +92,31 @@ namespace FlowPath
 		bool BlockedAt(const Map& m, int cx, int cy) const { return !m.InBounds(cx, cy) || (*cost)[m.Index(cx, cy)] == Inf; }
 		bool Usable(int idx) const { return (*cost)[idx] != Inf && dist[idx] != Inf; }
 
+		// How many cells lie within a distance of the destination by the real length of the way: entry b counts those up
+		// to b half cells away (System::CrowdReached). Counted once per build and kept, at least as far as `halfCells`
+		// (or as far as the field reaches: the last entry then counts them all). Only for a field that is ready.
+		const std::vector<std::uint32_t>& CellsWithin(float halfCells) const
+		{
+			if (withinBuild == builds && (withinAll || halfCells + 2.f <= (float)within.size())) return within;
+			const auto away = [this](std::size_t i) { return (length.empty() ? dist[i] : length[i]) * 2.f; };
+			float reach = 0.f;
+			for (std::size_t i = 0; i < dist.size(); ++i)
+				if (Usable((int)i)) reach = (std::max)(reach, away(i));
+			// (some way beyond what is asked for, so a crowd that moves a little does not count them again every frame)
+			const float wanted = halfCells * 1.5f + 32.f;
+			withinAll = !(wanted < reach);
+			withinBuild = builds;
+			within.assign((std::size_t)((std::min)(wanted, reach) + 2.f), 0u);
+			for (std::size_t i = 0; i < dist.size(); ++i)
+			{
+				if (!Usable((int)i)) continue;
+				const float b = away(i);
+				if (b < (float)within.size()) ++within[(std::size_t)b];
+			}
+			for (std::size_t b = 1; b < within.size(); ++b) within[b] += within[b - 1];
+			return within;
+		}
+
 		// ---- Memory (see System::PathMemory in FlowField.hpp) ----
 		// What this field holds itself, in bytes: its answers, and while it is being worked out, the calculation.
 		// The cell costs it uses are counted apart (ForEachCostTable), because fields of one size share them.
@@ -100,7 +125,7 @@ namespace FlowPath
 			const auto v = [](const auto& vec) { return vec.capacity() * sizeof(vec[0]); };
 			return sizeof(Field) + v(dist) + v(length) + v(owner) + v(viaExtra) + v(seedIds) + v(seedStart)
 				+ v(seedFree) + v(appliedSeeds) + v(pendingSeeds) + v(pendingExtra) + v(extraCost) + v(final_) + v(work)
-				+ v(buildOwner) + v(buildIds) + v(buildStart) + v(buildFree) + v(buildVia) + v(extraCell) + v(buildLength)
+				+ v(buildOwner) + v(buildIds) + v(buildStart) + v(buildFree) + v(buildVia) + v(extraCell) + v(buildLength) + v(within)
 				+ queue.Bytes();
 		}
 		// Calls f with each table of cell costs this field holds (the one it answers with, and the one it is being
@@ -329,6 +354,9 @@ namespace FlowPath
 		std::vector<char> buildFree;
 		std::vector<float> buildVia, extraCell; // viaExtra being built; the extra cost per cell
 		std::vector<float> buildLength;  // length being built
+		mutable std::vector<std::uint32_t> within; // see CellsWithin: for which build, and whether it covers the whole field
+		mutable std::uint32_t withinBuild = 0;
+		mutable bool withinAll = false;
 		BucketQueue queue;
 
 		void StartBuild(const Map& m)

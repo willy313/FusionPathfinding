@@ -22,6 +22,14 @@ static int FusionLayer(int userLayer, const char* action)
 	return userLayer <= 0 ? -1 : userLayer - 1;
 }
 
+// A setting's value, limited to its range, with a warning if it was outside. `key` names the warning (see Logger.hpp).
+static int Limited(int value, int lowest, int highest, const char* key, const char* setting)
+{
+	if (value < lowest || value > highest)
+		FlowLog::Warn(key, "%s: %d is outside %d..%d, it is limited to that range", setting, value, lowest, highest);
+	return (std::min)((std::max)(value, lowest), highest);
+}
+
 // Makes a new, empty map (shared by the two Rebuild actions and the start of the frame). Sizes Fusion cannot use
 // are corrected, with a warning.
 void Extension::NewMap(int width, int height, int cellSize, int originX, int originY, const char* action)
@@ -159,26 +167,50 @@ bool Extension::UpdateMaskObstacles()
 	return changed;
 }
 
-// Reads Fusion's own obstacles (obstacle backdrops, quick backdrops and the like) in these cells. With clearFirst the
-// backdrop obstacles already there are forgotten first, so erased walls disappear and new ones appear (a refresh);
-// without it obstacles are only ever added. Objects added as obstacles are not affected either way.
-void Extension::ReadBackdrops(int fusionLayer, const FlowPath::CellRect& area, bool clearFirst)
+// Adds Fusion's own obstacles (obstacle backdrops, quick backdrops and the like) of one layer in these cells to the
+// map. Objects added as obstacles are not affected.
+void Extension::ReadBackdropLayer(int fusionLayer, const FlowPath::CellRect& cells)
 {
-	if (std::find(backdropLayers.begin(), backdropLayers.end(), fusionLayer) == backdropLayers.end())
-		backdropLayers.push_back(fusionLayer);
-	const FlowPath::CellRect r = sys.map.Clip(area);
-	if (!r.Valid())
-		return;
-	if (clearFirst)
-		sys.map.ClearBackdrops(r);
 	// Precision 0 (careful): a cell is an obstacle if any part of it touches one. That never misses a wall, but narrows
 	// gaps by up to a cell on each side. Precision 1 (exact): only the middle half of the cell is tested, so gaps keep
 	// closer to their real width.
 	const int inset = backdropPrecision >= 1 ? (std::max)(1, (int)sys.map.cellSize) / 4 : 0;
 	HeaderObject* const self = rdPtr->get_rHo();
-	FlowPath::FindObstacleCells(sys.map, r, inset,
+	FlowPath::FindObstacleCells(sys.map, cells, inset,
 		[&](int x, int y, int w, int h) { return FusionRuntime::BackdropObstacleIn(self, x, y, w, h, fusionLayer); },
 		[&](int cx, int cy) { sys.map.MarkBackdrop(cx, cy); });
+}
+
+// Counts a layer among the ones backdrops are read from (see backdropLayers).
+void Extension::UseBackdropLayer(int fusionLayer)
+{
+	if (std::find(backdropLayers.begin(), backdropLayers.end(), fusionLayer) == backdropLayers.end())
+		backdropLayers.push_back(fusionLayer);
+}
+
+// Adds the backdrop obstacles of a layer, on the whole map.
+void Extension::AddBackdrops(int fusionLayer)
+{
+	UseBackdropLayer(fusionLayer);
+	ReadBackdropLayer(fusionLayer, sys.map.AllCells());
+	sys.map.Refresh();
+}
+
+// Forgets the backdrop obstacles in these cells and reads them again as they are now, so erased walls disappear and new
+// ones appear. The map does not know which layer a wall came from, so every layer in use is read again: reading only
+// one would remove the walls of the others.
+void Extension::ReadBackdropsAgain(const FlowPath::CellRect& area)
+{
+	const FlowPath::CellRect cells = sys.map.Clip(area);
+	if (!cells.Valid())
+		return;
+	sys.map.ClearBackdrops(cells);
+	constexpr int AllLayers = -1;
+	if (std::find(backdropLayers.begin(), backdropLayers.end(), AllLayers) != backdropLayers.end())
+		ReadBackdropLayer(AllLayers, cells);
+	else
+		for (const int layer : backdropLayers)
+			ReadBackdropLayer(layer, cells);
 	sys.map.Refresh();
 }
 
@@ -238,7 +270,7 @@ void Extension::AddObjectsAsObstacles(RunObject*)
 void Extension::AddBackdropObstacles(int layer)
 {
 	FP_TRY
-	ReadBackdrops(FusionLayer(layer, "Add backdrops as obstacles"), sys.map.AllCells(), false);
+	AddBackdrops(FusionLayer(layer, "Add backdrops as obstacles"));
 	FP_CATCH_VOID("AddBackdropObstacles")
 }
 
@@ -273,9 +305,9 @@ void Extension::RemoveAllObstacles()
 void Extension::RefreshBackdrops(int layer)
 {
 	FP_TRY
-	const int fusionLayer = FusionLayer(layer, "Refresh all backdrops");
-	ReadBackdrops(fusionLayer, sys.map.AllCells(), true);
-	RefreshAgain(fusionLayer, true, 0.f, 0.f, 0.f, 0.f);
+	UseBackdropLayer(FusionLayer(layer, "Refresh all backdrops"));
+	ReadBackdropsAgain(sys.map.AllCells());
+	RefreshLater(true, 0.f, 0.f, 0.f, 0.f);
 	FP_CATCH_VOID("RefreshBackdrops")
 }
 
@@ -294,32 +326,29 @@ void Extension::RefreshBackdropsInArea(int x, int y, int width, int height, int 
 		FlowLog::Warn("RefreshOutside", "Refresh backdrops in an area: (%d, %d) %d x %d px is outside the map", x, y, width, height);
 		return;
 	}
-	const int fusionLayer = FusionLayer(layer, "Refresh backdrops in an area");
-	ReadBackdrops(fusionLayer, cells, true);
-	RefreshAgain(fusionLayer, false, (float)x, (float)y, (float)x + (float)width, (float)y + (float)height);
+	UseBackdropLayer(FusionLayer(layer, "Refresh backdrops in an area"));
+	ReadBackdropsAgain(cells);
+	RefreshLater(false, (float)x, (float)y, (float)x + (float)width, (float)y + (float)height);
 	FP_CATCH_VOID("RefreshBackdropsInArea")
 }
 
 // Reads the backdrops again on each of the next two frames (Handle): an image pasted into the background in the same
 // event only becomes an obstacle in Fusion after the events have run, whichever comes first in the event. Reading an
 // area that has not changed again costs only the reading: the paths are worked out again only if something changed.
-void Extension::RefreshAgain(int fusionLayer, bool all, float x0, float y0, float x1, float y1)
+void Extension::RefreshLater(bool all, float x0, float y0, float x1, float y1)
 {
 	for (LaterRefresh& r : laterRefreshes)
-		if (r.fusionLayer == fusionLayer && r.all == all && (all || (r.x0 == x0 && r.y0 == y0 && r.x1 == x1 && r.y1 == y1)))
+		if (r.all || (!all && r.x0 == x0 && r.y0 == y0 && r.x1 == x1 && r.y1 == y1))
 		{
-			r.framesLeft = 2; // (already waiting: wait from now)
+			r.framesLeft = 2; // (already waiting, or part of a refresh of everything that is: wait from now)
 			return;
 		}
-	// Very many areas at once (a refresh for every tile of a level): read the whole of that layer instead
-	if (!all && laterRefreshes.size() >= 256)
-	{
-		laterRefreshes.erase(std::remove_if(laterRefreshes.begin(), laterRefreshes.end(),
-			[fusionLayer](const LaterRefresh& r) { return r.fusionLayer == fusionLayer; }), laterRefreshes.end());
-		laterRefreshes.push_back({ fusionLayer, true, 0.f, 0.f, 0.f, 0.f, 2 });
-		return;
-	}
-	laterRefreshes.push_back({ fusionLayer, all, x0, y0, x1, y1, 2 });
+	// Very many areas at once (a refresh for every tile of a level): read everything instead
+	if (laterRefreshes.size() >= 256)
+		all = true;
+	if (all)
+		laterRefreshes.clear(); // (it covers them)
+	laterRefreshes.push_back({ all, x0, y0, x1, y1, 2 });
 }
 
 void Extension::SetBackdropPrecision(int precision)
@@ -393,9 +422,7 @@ void Extension::RemoveAllTerrain()
 void Extension::SetPathfinderSizePercent(int percent)
 {
 	FP_TRY
-	if (percent < 10 || percent > 400)
-		FlowLog::Warn("SizePercent", "Set size of all pathfinder objects: %d%% is outside 10..400%%, it is limited to that range", percent);
-	sizePercent = (std::min)((std::max)(percent, 10), 400);
+	sizePercent = Limited(percent, 10, 400, "SizePercent", "Set size of all pathfinder objects (percent)");
 	FP_CATCH_VOID("SetPathfinderSizePercent")
 }
 
@@ -404,9 +431,8 @@ void Extension::SetPathfinderSizePercent(int percent)
 // little. The push away from neighbours is added when Direction() is asked for one of them, and the object asking
 // is left out. Handle() collects the instances every frame.
 //
-// These actions only record the object type, so being called once per instance is harmless. On purpose they do
-// not call CancelRepeatingObjectAction(): they usually run in "Start of Frame" while Fusion is still setting up, and
-// cancelling is a fatal error when the runtime is not in the expected state.
+// These actions only record the object type, so being called once per instance is harmless, and they need no
+// CancelRepeatingObjectAction().
 void Extension::GivePersonalSpace(RunObject*, int minRadius, int maxRadius)
 {
 	FP_TRY
@@ -464,6 +490,8 @@ void Extension::MakeObjectsFlee(RunObject*, RunObject*, int safeDistance, float 
 				t.id = ho->GetFixedValue(); t.x = (float)ho->get_X(); t.y = (float)ho->get_Y();
 				threats.push_back(t);
 			}
+	std::sort(threats.begin(), threats.end(), [](const FlowPath::Target& a, const FlowPath::Target& b) { return a.id < b.id; });
+	const auto exists = [this](int id) { return static_cast<bool>(Runtime.RunObjPtrFromFixed(id)); };
 	if (oil == -1 || threats.empty())
 	{
 		FlowLog::Warn("FleeNone", "Make object flee: the %s has no instances at the moment, ignored", oil == -1 ? "object that should flee" : "threat");
@@ -480,36 +508,14 @@ void Extension::MakeObjectsFlee(RunObject*, RunObject*, int safeDistance, float 
 		// Already fleeing (this action is usually done every frame the threat is seen): the settings change and new
 		// threats are added, but it keeps track of whether it still gets anywhere
 		FleeState& state = fleeing[fixed];
-		bool added = false;
-		for (const FlowPath::Target& t : threats)
-		{
-			if (t.id == fixed)
-				continue; // (not from itself, when both are the same object)
-			const auto known = std::find_if(state.threats.begin(), state.threats.end(), [&t](const FlowPath::Target& k) { return k.id == t.id; });
-			if (known == state.threats.end()) { state.threats.push_back(t); added = true; }
-		}
-		// At most MaxThreats are remembered (new bullets every frame would otherwise pile up): the ones that are gone
-		// are forgotten first, then the oldest.
-		constexpr std::size_t MaxThreats = 32;
-		for (auto t = state.threats.begin(); state.threats.size() > MaxThreats && t != state.threats.end();)
-			t = Runtime.RunObjPtrFromFixed(t->id) ? std::next(t) : state.threats.erase(t);
-		if (state.threats.size() > MaxThreats)
-			state.threats.erase(state.threats.begin(), state.threats.end() - MaxThreats);
+		const bool changed = FlowPath::AddThreats(state.threats, threats, fixed, (float)ho->get_X(), (float)ho->get_Y(), exists);
 		if (state.threats.empty())
 		{
 			fleeing.erase(fixed);
 			continue;
 		}
-		if (added || state.group == 0)
-		{
-			// Objects that flee from the same threats share one calculation: the group names the set
-			std::vector<int> ids;
-			for (const FlowPath::Target& t : state.threats) ids.push_back(t.id);
-			std::sort(ids.begin(), ids.end());
-			std::uint32_t h = 2166136261u;
-			for (const int id : ids) { h ^= (std::uint32_t)id; h *= 16777619u; }
-			state.group = (int)(0x40000000u | (h & 0x3FFFFFFFu));
-		}
+		if (changed || state.group == 0)
+			state.group = FlowPath::ThreatGroup(state.threats);
 		state.safeDistance = (float)(std::max)(safeDistance, 0);
 		state.stretch = stretch;
 		fleeReached.erase(fixed);
@@ -564,10 +570,7 @@ void Extension::SetPathfindingResolution(int cellSize)
 	}
 	for (auto& kv : maskObstacles)
 		FlowPath::ReapplyMaskObstacle(sys.map, kv.second);
-	const std::vector<int> layers = backdropLayers;
-	for (const int layer : layers)
-		ReadBackdrops(layer, sys.map.AllCells(), false);
-	sys.map.Refresh();
+	ReadBackdropsAgain(sys.map.AllCells());
 	FP_CATCH_VOID("SetPathfindingResolution")
 }
 
@@ -601,15 +604,13 @@ void Extension::LimitCellsPerFrame(int cells)
 	FP_CATCH_VOID("LimitCellsPerFrame")
 }
 
-// Destination precision (1 = exact): destination cells are grouped into blocks of this many cells, so a moving target
-// needs a new path less often. Objects still go to the target's exact position when they get close.
-void Extension::SetDestinationPrecision(int cells)
+// Follow targets every N cells (1 = exact): destination cells are grouped into blocks of this many cells, so a moving
+// target needs a new path less often. Objects still go to the target's exact position when they get close.
+void Extension::SetTargetFollowCells(int cells)
 {
 	FP_TRY
-	if (cells < 1 || cells > 64)
-		FlowLog::Warn("DestinationPrecision", "Follow targets every N cells: %d is outside 1..64, it is limited to that range", cells);
-	sys.precision = (std::min)((std::max)(cells, 1), 64);
-	FP_CATCH_VOID("SetDestinationPrecision")
+	sys.precision = Limited(cells, 1, 64, "TargetFollowCells", "Follow targets every N cells");
+	FP_CATCH_VOID("SetTargetFollowCells")
 }
 
 // Update moving targets every N frames (1 = every frame): a target object that moves to another cell is followed
@@ -617,9 +618,7 @@ void Extension::SetDestinationPrecision(int cells)
 void Extension::SetMovingTargetUpdate(int frames)
 {
 	FP_TRY
-	if (frames < 1 || frames > 600)
-		FlowLog::Warn("MovingTargetUpdate", "Update moving targets every N frames: %d is outside 1..600, it is limited to that range", frames);
-	sys.followEvery = (std::min)((std::max)(frames, 1), 600);
+	sys.followEvery = Limited(frames, 1, 600, "MovingTargetUpdate", "Update moving targets every N frames");
 	FP_CATCH_VOID("SetMovingTargetUpdate")
 }
 
@@ -639,9 +638,7 @@ void Extension::SetMaxChaseDistance(int pixels)
 void Extension::SetCrowdSpreading(int strength)
 {
 	FP_TRY
-	if (strength < 0 || strength > 10)
-		FlowLog::Warn("CrowdSpreading", "Crowd spreading: %d is outside 0..10, it is limited to that range", strength);
-	sys.crowdCost = (float)(std::min)((std::max)(strength, 0), 10);
+	sys.crowdCost = (float)Limited(strength, 0, 10, "CrowdSpreading", "Crowd spreading");
 	FP_CATCH_VOID("SetCrowdSpreading")
 }
 
@@ -650,9 +647,7 @@ void Extension::SetCrowdSpreading(int strength)
 void Extension::SetMaskObstacleUpdate(int frames)
 {
 	FP_TRY
-	if (frames < 1 || frames > 600)
-		FlowLog::Warn("MaskObstacleUpdate", "Update obstacles from other extensions every N frames: %d is outside 1..600, it is limited to that range", frames);
-	maskUpdateEvery = (std::min)((std::max)(frames, 1), 600);
+	maskUpdateEvery = Limited(frames, 1, 600, "MaskObstacleUpdate", "Update obstacles from other extensions every N frames");
 	maskFramesLeft = (std::min)(maskFramesLeft, maskUpdateEvery);
 	FP_CATCH_VOID("SetMaskObstacleUpdate")
 }

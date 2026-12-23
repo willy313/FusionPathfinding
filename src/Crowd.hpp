@@ -44,9 +44,12 @@ namespace FlowPath
 			a.pathR = std::isnan(a.pathR) ? 0.f : (std::min)((std::max)(a.pathR, 0.f), 2048.f);
 			agents.push_back(a);
 		}
-		// Call once after adding this frame's objects.
+		// Call once after adding this frame's objects. An object added more than once (given personal space both by its
+		// own type and through a qualifier) counts once, as it was added first.
 		void Rebuild()
 		{
+			SortById();
+			if (RemoveDuplicates()) SortById();
 			maxRadius = 0.f;
 			for (const Agent& a : agents) maxRadius = (std::max)(maxRadius, (std::max)(a.r, a.rMax));
 			cellSize = (std::max)(32.f, 2.f * maxRadius);
@@ -73,10 +76,6 @@ namespace FlowPath
 				Slot& s = table[slotOf[i]];
 				order[s.start + s.count++] = (std::uint32_t)i;
 			}
-
-			byId.resize(n);
-			for (std::size_t i = 0; i < n; ++i) byId[i] = { agents[i].id, (std::uint32_t)i };
-			std::sort(byId.begin(), byId.end());
 		}
 		const Agent* Find(int id) const
 		{
@@ -112,42 +111,22 @@ namespace FlowPath
 			return push;
 		}
 
-		// Which objects count as having reached a destination: the ones in `core` (e.g. within a set distance of it),
-		// and every object whose personal space touches a chain of objects that leads to one of those. A crowd that
-		// cannot get any closer clumps up around the destination, and the whole clump has arrived. `core` has one
-		// entry per object (same order as `agents`). Call after Rebuild().
-		std::vector<char> ReachedByClump(const std::vector<char>& core, float slack = 1.15f) const
-		{
-			std::vector<char> reached(core);
-			reached.resize(agents.size(), 0);
-			std::vector<std::size_t> queue;
-			for (std::size_t i = 0; i < reached.size(); ++i) if (reached[i]) queue.push_back(i);
-			for (std::size_t head = 0; head < queue.size(); ++head)
-			{
-				const Agent& a = agents[queue[head]];
-				ForEachNear(a.x, a.y, (a.rMax + maxRadius) * slack, [&](const Agent& o) {
-					const std::size_t k = (std::size_t)(&o - agents.data());
-					if (reached[k]) return;
-					const float dx = a.x - o.x, dy = a.y - o.y;
-					if (std::sqrt(dx * dx + dy * dy) <= (a.rMax + o.rMax) * slack) { reached[k] = 1; queue.push_back(k); }
-				});
-			}
-			return reached;
-		}
-
-		// Like the above, but a long line of objects that only touch each other does not count: the clump grows from
-		// the ones in `core` outwards in order of their path distance `dist` (pixels, one per object), and an object
-		// touching it only joins while the clump is packed: all its members together take up at least a third of the
-		// room an object can stand in within that path distance of the destination (areaWithin(d), in square
-		// pixels). In the open, objects queueing behind the clump keep coming and gather round the destination; in a
-		// corridor or a dead end, where there is little room, the queue counts as arrived.
-		// `settled` (optional, one per object): objects that have stopped getting closer; touching the clump, they
-		// join it whether it is packed or not, so an object that cannot get past the others stops instead of pushing.
 		// The room an object takes up in a packed clump (square pixels), and how much of the room the clump must fill.
 		static float Footprint(const Agent& a) { const float r = a.rMin > 0.f ? a.rMin : a.pathR; return 4.f * r * r; }
 		// The same, but at least its body (its pathfinding size), however small its personal space
 		static float BodyFootprint(const Agent& a) { const float r = (std::max)(a.rMin, a.pathR); return 4.f * r * r; }
 		static constexpr float PackedShare = 0.35f;
+		// Which objects count as having reached a destination: the ones in `core` (e.g. within a set distance of it), and
+		// the clump round them. A crowd that cannot get any closer clumps up round the destination, touching with their
+		// personal space, and the whole clump has arrived. But a long line of objects that only touch each other does
+		// not count: the clump grows from the ones in `core` outwards in order of their path distance `dist` (pixels),
+		// and an object touching it only joins while the clump is packed: all its members together take up at least a
+		// third of the room an object can stand in within that path distance of the destination (areaWithin(d), in
+		// square pixels). In the open, objects queueing behind the clump keep coming and gather round the destination;
+		// in a corridor or a dead end, where there is little room, the queue counts as arrived.
+		// `core`, `dist` and `settled` have one entry per object (same order as `agents`). Call after Rebuild().
+		// `settled` (optional): objects that have stopped getting closer; touching the clump, they join it whether it is
+		// packed or not, so an object that cannot get past the others stops instead of pushing.
 		// `waitingOut` (optional) receives the objects that touch the clump but were not let in (they queue).
 		template<class Area> std::vector<char> ReachedByPackedClump(const std::vector<char>& core, const std::vector<float>& dist, Area areaWithin,
 			const std::vector<char>* settled = nullptr, float slack = 1.15f, std::vector<char>* waitingOut = nullptr) const
@@ -215,6 +194,30 @@ namespace FlowPath
 		std::vector<Slot> table;                          // open addressing, at least twice as many slots as objects
 		std::vector<std::uint32_t> order, slotOf;         // objects sorted by cell; each object's slot (while rebuilding)
 		std::vector<std::pair<int, std::uint32_t>> byId;  // (Fixed value, object index), sorted
+
+		void SortById()
+		{
+			byId.resize(agents.size());
+			for (std::size_t i = 0; i < agents.size(); ++i) byId[i] = { agents[i].id, (std::uint32_t)i };
+			std::sort(byId.begin(), byId.end());
+		}
+		// Removes the objects whose Fixed value an earlier one has too (byId is sorted). Returns whether there were any.
+		bool RemoveDuplicates()
+		{
+			std::vector<char> again;
+			for (std::size_t i = 1; i < byId.size(); ++i)
+				if (byId[i].first == byId[i - 1].first)
+				{
+					again.resize(agents.size(), 0);
+					again[byId[i].second] = 1;
+				}
+			if (again.empty()) return false;
+			std::size_t kept = 0;
+			for (std::size_t i = 0; i < agents.size(); ++i)
+				if (!again[i]) agents[kept++] = agents[i];
+			agents.resize(kept);
+			return true;
+		}
 
 		int CellOf(float v) const { return FloorToInt(v / cellSize); }
 		static std::uint64_t Key(int cx, int cy) { return ((std::uint64_t)(std::uint32_t)cx << 32) | (std::uint32_t)cy; }

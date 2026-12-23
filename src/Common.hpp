@@ -22,19 +22,8 @@ struct EDITDATA final
 	// Header - required, must be first variable in EDITDATA
 	extHeader eHeader;
 
-#if DARKEDIF_DISPLAY_TYPE > DARKEDIF_DISPLAY_ANIMATIONS
 	// Object size in Fusion editor
 	DarkEdif::Size objSize;
-#endif
-#if TEXT_OEFLAG_EXTENSION
-	// Font set in font tab, only for font property tab extensions
-	DarkEdif::EditDataFont font;
-#endif
-
-	// Extra object data needed in Fusion editor should be placed after this comment, before Props.
-	// The majority of extensions will not need this!
-	// If you do, look in DarkEdif help file for CreateObject(),
-	// UserConverter() and MigrateMiddle().
 
 	// Keep Properties variable last; its size varies.
 	DarkEdif::Properties Props;

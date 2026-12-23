@@ -17,7 +17,7 @@
 //    are forgotten after a while (the "remembered destinations").
 //  - When the map changes, a field is recalculated the next time it is asked for, not before.
 //  - Besides "to this destination", a field can lead to the nearest of several destinations (QueryNearest), or
-//    away from a threat (QueryFlee).
+//    away from threats (QueryFleeMany).
 //  - Performance settings: destination precision groups nearby destination cells into blocks, so a moving target
 //    needs a new field less often; "follow every N frames" keeps a moving target's field for a few frames; a chase
 //    range stops fields from growing farther than needed.
@@ -78,6 +78,56 @@ namespace FlowPath
 		}
 	};
 
+	// ---- The threats one object flees from ----
+	// `known` are the threats it was told about before, `seen` the ones it is told about now, both sorted by id (the
+	// caller's part for `seen`). Adds the new ones, never the object itself (id `self`, at (x, y)). Threats that no
+	// longer exist (exists(id) is false) are kept, as the object keeps running from where they were, until there are
+	// more than FewThreats; then they are forgotten, as new bullets every frame would otherwise pile up. Of more than
+	// MaxThreats that exist, the nearest are kept. One it already runs from only gives way to one that is clearly nearer:
+	// every change of the set means a new calculation, so the set must not change back and forth. Returns whether it changed.
+	constexpr std::size_t FewThreats = 32, MaxThreats = 256;
+	template<class Exists>
+	inline bool AddThreats(std::vector<Target>& known, const std::vector<Target>& seen, int self, float x, float y, Exists exists)
+	{
+		const auto byId = [](const Target& a, const Target& b) { return a.id < b.id; };
+		std::vector<Target> added;
+		for (const Target& t : seen)
+			if (t.id != self && !std::binary_search(known.begin(), known.end(), t, byId)) added.push_back(t);
+		if (added.empty()) return false;
+		if (known.size() + added.size() > FewThreats)
+			known.erase(std::remove_if(known.begin(), known.end(), [&](const Target& t) { return !exists(t.id); }), known.end());
+		if (known.size() + added.size() > MaxThreats)
+		{
+			// (squared distance, threat), those already known counting as a quarter nearer than they are
+			std::vector<std::pair<float, Target>> all;
+			const auto consider = [&](const Target& t, float share) {
+				const float dx = t.x - x, dy = t.y - y, d = (dx * dx + dy * dy) * share * share;
+				all.push_back({ std::isnan(d) ? Inf : d, t });
+			};
+			for (const Target& t : known) consider(t, 0.75f);
+			for (const Target& t : added) consider(t, 1.f);
+			std::sort(all.begin(), all.end(), [](const auto& a, const auto& b) { return a.first != b.first ? a.first < b.first : a.second.id < b.second.id; });
+			std::vector<Target> nearest;
+			for (std::size_t i = 0; i < MaxThreats; ++i) nearest.push_back(all[i].second);
+			std::sort(nearest.begin(), nearest.end(), byId);
+			const bool same = nearest.size() == known.size() &&
+				std::equal(nearest.begin(), nearest.end(), known.begin(), [](const Target& a, const Target& b) { return a.id == b.id; });
+			known.swap(nearest);
+			return !same;
+		}
+		known.insert(known.end(), added.begin(), added.end());
+		std::sort(known.begin(), known.end(), byId);
+		return true;
+	}
+	// A number that names this set of threats (sorted by id), so objects that flee from the same ones share one
+	// calculation (System::QueryFleeMany). Never 0.
+	inline int ThreatGroup(const std::vector<Target>& threats)
+	{
+		std::uint32_t h = 2166136261u;
+		for (const Target& t : threats) { h ^= (std::uint32_t)t.id; h *= 16777619u; }
+		return (int)(0x40000000u | (h & 0x3FFFFFFFu));
+	}
+
 	class System
 	{
 	public:
@@ -104,7 +154,7 @@ namespace FlowPath
 		}
 
 		// Performance settings (the extension's properties). The defaults change nothing.
-		int precision = 1;            // destination precision: destinations are grouped into blocks of this many cells
+		int precision = 1;            // "Follow targets every N cells": destinations are grouped into blocks of this many cells
 		int followEvery = 1;          // a moving target is followed to a new cell at most every this many frames
 		float maxChaseDistance = 0.f; // pixels: paths are only worked out this far from the destination (0 = no limit)
 		// Paths round a crowd: objects that have arrived round a destination (see CrowdReached) make their cells cost
@@ -197,11 +247,11 @@ namespace FlowPath
 			}
 		}
 
+		// Frames without getting closer after which an object touching the clump stops pushing and counts as arrived
+		int settleTicks = 60;
 		// Which objects of the crowd have reached the destination (bx, by): the ones within `distance` pixels of it
 		// by path, and the ones packed in around them (see Crowd::ReachedByPackedClump). One entry per crowd object,
 		// in the order of crowd.agents. Call after crowd.Rebuild().
-		// Frames without getting closer after which an object touching the clump stops pushing and counts as arrived
-		int settleTicks = 60;
 		std::vector<char> CrowdReached(float bx, float by, int targetId, float distance)
 		{
 			const std::size_t n = crowd.agents.size();
@@ -220,7 +270,7 @@ namespace FlowPath
 				// destination moved away: start again.
 				const bool route = s.routeLeft < Inf;
 				const float left = route ? s.routeLeft : s.distance;
-				CrowdWait& w = crowdWait[((std::uint64_t)(std::uint32_t)targetId << 32) | (std::uint32_t)a.id];
+				CrowdWait& w = crowdWait[PairKey(targetId, a.id)];
 				if (w.seen + 1 < tick || s.distance > w.plain + 2.f * map.cellSize || (route == w.route && (!route || s.routeBuild == w.build) && left < w.best - 0.5f * map.cellSize))
 				{
 					w.since = tick;
@@ -238,7 +288,7 @@ namespace FlowPath
 				// While it stood still because it had arrived, it was not trying to get closer: that time does not count
 				if (w.reachedAt != 0 && w.reachedAt + 1 == tick && w.seen + 1 == tick) ++w.since;
 				w.seen = tick;
-				settled[i] = tick - w.since >= settleTicks ? 1 : 0;
+				settled[i] = tick - w.since >= (std::uint64_t)(std::max)(settleTicks, 0) ? 1 : 0;
 				core[i] = s.distance <= distance ? 1 : 0;
 				// One that has a way round the crowd (another entrance) takes it instead of queueing behind it
 				joinDist[i] = (otherWay && !settled[i] && !core[i]) ? Inf : s.distance;
@@ -249,13 +299,14 @@ namespace FlowPath
 			{
 				RecordCrowd(bx, by, targetId, core, dist);
 				for (std::size_t i = 0; i < n; ++i)
-					if (core[i]) crowdWait[((std::uint64_t)(std::uint32_t)targetId << 32) | (std::uint32_t)crowd.agents[i].id].reachedAt = tick;
+					if (core[i]) crowdWait[PairKey(targetId, crowd.agents[i].id)].reachedAt = tick;
 				return core;
 			}
 			// The room within a path distance: how many cells the smallest of them can stand in, per half cell of
 			// distance (added up, so cells[b] counts the cells up to b half cells away)
 			const float bin = map.cellSize * 0.5f;
-			std::vector<std::uint32_t> cells(1, 0u);
+			static const std::vector<std::uint32_t> none(1, 0u);
+			const std::vector<std::uint32_t>* cells = &none;
 			++question; // (a question of its own, after the ones for each object above)
 			if (!std::isnan(bx) && !std::isnan(by))
 			{
@@ -263,28 +314,14 @@ namespace FlowPath
 				SizeClass(smallest, cls, snapped);
 				const FieldKey key = SingleKey(SafeCoordinate(bx), SafeCoordinate(by), cls, targetId);
 				Field& f = Get(key, snapped);
-				if (const Field* const use = Ready(key, f))
-				{
-					const auto halfCells = [&](std::size_t i) { return (use->length.empty() ? use->dist[i] : use->length[i]) * map.cellSize / bin; };
-					// Only as far as the farthest of them, and no farther than the map reaches (a destination outside the
-					// map adds its distance from the map's edge to every path, which can be any length)
-					float reach = 0.f;
-					for (std::size_t i = 0; i < use->dist.size(); ++i)
-						if (use->Usable((int)i)) reach = (std::max)(reach, halfCells(i));
-					cells.assign((std::size_t)((std::min)(farthest / bin, reach) + 2.f), 0u);
-					for (std::size_t i = 0; i < use->dist.size(); ++i)
-					{
-						if (!use->Usable((int)i)) continue;
-						const float b = halfCells(i);
-						if (b < (float)cells.size()) ++cells[(std::size_t)b];
-					}
-				}
+				// (Counted only as far as the farthest of them, and no farther than the map reaches: a destination
+				// outside the map adds its distance from the map's edge to every path, which can be any length)
+				if (const Field* const use = Ready(key, f)) cells = &use->CellsWithin(farthest / bin);
 			}
-			for (std::size_t b = 1; b < cells.size(); ++b) cells[b] += cells[b - 1];
 			const float cellArea = map.cellSize * map.cellSize;
 			const auto areaWithin = [&](float d) {
 				const float b = d / bin;
-				return b >= 0.f ? (float)cells[(std::size_t)(std::min)(b, (float)(cells.size() - 1))] * cellArea : 0.f;
+				return b >= 0.f ? (float)(*cells)[(std::size_t)(std::min)(b, (float)(cells->size() - 1))] * cellArea : 0.f;
 			};
 			std::vector<char> waiting;
 			std::vector<char> reached = crowd.ReachedByPackedClump(core, joinDist, areaWithin, &settled, 1.15f, &waiting);
@@ -316,7 +353,7 @@ namespace FlowPath
 			for (std::size_t i = 0; i < n && i < waiting.size(); ++i) crowded[i] = crowded[i] || waiting[i];
 			RecordCrowd(bx, by, targetId, crowded, dist);
 			for (std::size_t i = 0; i < n; ++i)
-				if (reached[i]) crowdWait[((std::uint64_t)(std::uint32_t)targetId << 32) | (std::uint32_t)crowd.agents[i].id].reachedAt = tick;
+				if (reached[i]) crowdWait[PairKey(targetId, crowd.agents[i].id)].reachedAt = tick;
 			return reached;
 		}
 
@@ -348,33 +385,14 @@ namespace FlowPath
 			return s;
 		}
 
-		// Which way to run from a threat at (tx, ty) for an object of the given radius at (ax, ay), along real paths
-		// (see "Flee fields" below). Once the object is safeDistance pixels from the threat by path (or the threat
-		// cannot reach it at all), it is safe: the answer then has no direction and atTarget set. safeDistance <= 0
-		// means: as far away as possible. stretch (1 to 10) is how willing the object is to slip past the threat to
-		// reach better places: 1 = straight away from it, even into a corner; 1.5 to 2 = breaks out sideways. The
-		// answer's distance is the threat's distance to the object by path.
-		Sample QueryFlee(float ax, float ay, float tx, float ty, float radiusPx, float safeDistance, float stretch, int threatId = NoTarget)
-		{
-			++question;
-			if (std::isnan(ax) || std::isnan(ay) || std::isnan(tx) || std::isnan(ty)) return Sample();
-			ax = SafeCoordinate(ax); ay = SafeCoordinate(ay); tx = SafeCoordinate(tx); ty = SafeCoordinate(ty);
-			if (!(radiusPx > 0.f)) radiusPx = 0.f;
-			map.Refresh();
-			int cls; float snapped;
-			SizeClass(radiusPx, cls, snapped);
-			const FleeSettings fs = MakeFleeSettings(safeDistance, stretch);
-			// The threat's own field, out to a little beyond the safe distance
-			FieldKey threatKey = SingleKey(tx, ty, cls, threatId);
-			threatKey.range = fs.threatRange;
-			Field& threat = Get(threatKey, snapped);
-			Build(threat);
-			return FleeFrom(threatKey, threat, ax, ay, cls, snapped, fs);
-		}
-
-		// The same, away from several threats at once (all instances of an object): the threat's field is the field to
-		// the nearest of them, so an object never runs from one threat into another. groupId names the set of threats
-		// (the extension uses the object type); it must not be shared with QueryNearest groups of other settings.
+		// Which way to run from the threats (one or more) for an object of the given radius at (ax, ay), along real paths
+		// (see "Flee fields" below). The threats' field is the field to the nearest of them, so an object never runs
+		// from one threat into another. Once the object is safeDistance pixels from all of them by path (or none of them
+		// can reach it), it is safe: the answer then has no direction and atTarget set. safeDistance <= 0 means: as far
+		// away as possible. stretch (1 to 10) is how willing the object is to slip past a threat to reach better places:
+		// 1 = straight away from it, even into a corner; 1.5 to 2 = breaks out sideways. The answer's distance is the
+		// nearest threat's distance to the object by path. groupId names the set of threats (see ThreatGroup): every
+		// object of the same size fleeing from the same group with the same settings shares one calculation.
 		Sample QueryFleeMany(float ax, float ay, float radiusPx, int groupId, const std::vector<Target>& threats, float safeDistance, float stretch)
 		{
 			++question;
@@ -385,13 +403,14 @@ namespace FlowPath
 			int cls; float snapped;
 			SizeClass(radiusPx, cls, snapped);
 			const FleeSettings fs = MakeFleeSettings(safeDistance, stretch);
+			// The field to the nearest threat, out to a little beyond the safe distance
 			FieldKey threatKey; threatKey.kind = FieldKind::Nearest; threatKey.cls = cls; threatKey.x = groupId;
 			threatKey.y = 1; // (apart from the QueryNearest field of the same group, which has its own range)
 			threatKey.range = fs.threatRange;
 			Field& threat = Get(threatKey, snapped);
 			HandOverSeeds(threat, threats);
 			Build(threat);
-			return FleeFrom(threatKey, threat, ax, ay, cls, snapped, fs);
+			return FleeFrom(groupId, threat, ax, ay, cls, snapped, fs);
 		}
 
 		// Whether nothing on the map stands between two objects: like LineOfSight, but the cells the two positions are
@@ -446,6 +465,12 @@ namespace FlowPath
 		// react later instead of stalling the game.
 		int fullMemoryBuildsPerFrame = 4;
 
+		// How many cells were worked out since the last Update() when they are not spread over frames (cellsPerFrame 0)
+		std::size_t CellsBuiltThisFrame() const { return builtThisFrame; }
+
+		// How many finished fields stand in for others of their kind (see lastReady): at most one per field
+		std::size_t StandInCount() const { return lastReady.size(); }
+
 		// Call once per frame: forgets fields nobody asks for any more and, with a cellsPerFrame limit, continues the
 		// calculations within that limit. Only fields that are still being asked for are calculated.
 		void Update()
@@ -461,6 +486,13 @@ namespace FlowPath
 			for (auto it = fields.begin(); it != fields.end();)
 				it = (tick - it->second.lastUsed > idleTicks) ? fields.erase(it) : std::next(it);
 			lastField = nullptr;
+			// Stand-ins whose field is gone (every one that is left has a field of its own)
+			if (lastReady.size() > fields.size())
+			{
+				for (auto it = lastReady.begin(); it != lastReady.end();)
+					it = fields.count(it->second) ? std::next(it) : lastReady.erase(it);
+				lastRecorded = FieldKey();
+			}
 			builtThisFrame = 0;
 			++question; // (a new frame: nothing is in use)
 			for (auto it = follows.begin(); it != follows.end();)
@@ -528,9 +560,11 @@ namespace FlowPath
 		// The field key with x and y left out, so the previous field of the same kind can stand in while a new one
 		// is calculated over several frames
 		std::unordered_map<FieldKey, FieldKey, FieldKeyHash> lastReady;
-		// Per (destination, crowd object): its best path distance lately (see CrowdReached)
+		// Two numbers as one key
+		static std::uint64_t PairKey(int a, int b) { return ((std::uint64_t)(std::uint32_t)a << 32) | (std::uint32_t)b; }
 		struct Spacing { float squeeze = 0.f, ax = 0.f, ay = 0.f; std::uint64_t anchorTick = 0, seen = 0, stepped = ~0ull; };
 		std::unordered_map<int, Spacing> spacing; // per crowd object with a minimum personal space (UpdateSpacing)
+		// Per (destination, crowd object): its best path distance lately (see CrowdReached)
 		struct CrowdWait { float best = Inf, plain = Inf; std::uint64_t since = 0, seen = 0, reachedAt = 0; std::uint32_t build = 0; bool route = false, other = false; };
 		std::unordered_map<std::uint64_t, CrowdWait> crowdWait;
 		FieldKey lastRecorded;
@@ -610,7 +644,7 @@ namespace FlowPath
 			SnapCell(cx, cy, ClassRadius(cls));
 			if (targetId != NoTarget && followEvery > 1)
 			{
-				const std::uint64_t id = ((std::uint64_t)(std::uint32_t)targetId << 32) | (std::uint32_t)cls;
+				const std::uint64_t id = PairKey(targetId, cls);
 				const auto found = follows.find(id);
 				if (found == follows.end()) follows[id] = { cx, cy, tick, tick };
 				else
@@ -649,7 +683,7 @@ namespace FlowPath
 				{
 				case FieldKind::Single: f.SetTarget(key.x, key.y); f.range = (float)key.range; break;
 				case FieldKind::Nearest: f.kind = FieldKind::Nearest; f.range = (float)key.range; break;
-				case FieldKind::Flee: f.kind = FieldKind::Flee; f.targetCX = key.x; f.targetCY = key.y; break;
+				case FieldKind::Flee: f.kind = FieldKind::Flee; break;
 				}
 			}
 			it->second.lastUsed = tick;
@@ -760,7 +794,6 @@ namespace FlowPath
 			// With a crowd round the destination, the way there goes round it (only the direction: distances, and
 			// whether it has arrived, stay those of the plain path)
 			Sample around;
-			Field* crowdField = nullptr;
 			if (CrowdCost() > 0.f)
 			{
 				const auto r = crowdRoutes.find(RouteKey(bx, by, targetId));
@@ -768,16 +801,18 @@ namespace FlowPath
 				{
 					FieldKey ck = key;
 					ck.extra = 1;
-					ck.range = key.range > 0 ? (std::min)(key.range, r->second.rangeCells) : r->second.rangeCells;
 					Field& cf = Get(ck, snapped);
-					// New costs at most every few frames: each one means working the path out again
-					if (cf.extraHash != r->second.hash && (cf.extraTick == 0 || tick - cf.extraTick >= CrowdEvery()))
+					// Worked out only as far as the crowd needs (see RecordCrowd), and a quarter farther: so a crowd that
+					// spreads out a little stays within it
+					const float need = (float)(key.range > 0 ? (std::min)(key.range, r->second.rangeCells) : r->second.rangeCells);
+					// New costs, or a longer way, at most every few frames: each one means working the path out again
+					if ((cf.extraHash != r->second.hash || need > cf.range) && (cf.extraTick == 0 || tick - cf.extraTick >= CrowdEvery()))
 					{
+						cf.range = key.range > 0 ? (std::min)((float)key.range, need * 1.25f) : need * 1.25f;
 						cf.SetExtraCost(r->second.cells);
 						cf.extraHash = r->second.hash; cf.extraTick = tick;
 					}
 					Build(cf);
-					crowdField = &cf;
 					if (const Field* const use = Ready(ck, cf))
 					{
 						around = SampleField(map, *use, ax, ay, AimAt(*use, bx, by, use->startCX, use->startCY), Approach());
@@ -853,8 +888,8 @@ namespace FlowPath
 			}
 			route.hash = h == 0 ? 1 : h;
 			route.tick = tick;
-			// The way round only matters near the crowd: beyond a few cells past it, the plain path is used
-			// Far enough to find a way round that is no longer than going through the crowd with its extra costs
+			// How far the way round is worked out (beyond that, the plain path is used): far enough to find a way
+			// round that is no longer than going through the crowd with its extra costs
 			route.rangeCells = (int)(std::min)((1.f + 2.f * extra) * farthest / map.cellSize + 8.f, 1.0e7f);
 		}
 
@@ -923,6 +958,8 @@ namespace FlowPath
 			const bool due = !f.hasTarget || !sameIds || f.seedsMapVersion != map.version ||
 				(!sameCells && tick - f.seedsTick >= (std::uint64_t)(std::max)(followEvery, 1));
 			if (!due) return;
+			// Room for the lists themselves (kept twice until the field is worked out, which can be some frames later)
+			while (PathMemory() + 2 * seeds.size() * sizeof(Seed) > memoryBudget && ForgetOne()) {}
 			f.appliedSeeds = seeds;
 			f.seedsTick = tick;
 			f.seedsMapVersion = map.version;
@@ -968,13 +1005,12 @@ namespace FlowPath
 			return fs;
 		}
 
-		// The answer for an object at (ax, ay) fleeing from the threat field `threat` (see QueryFlee).
-		Sample FleeFrom(const FieldKey& threatKey, Field& threat, float ax, float ay, int cls, float snapped, const FleeSettings& fs)
+		// The answer for an object at (ax, ay) fleeing from the threats of the field `threat` (see QueryFleeMany).
+		Sample FleeFrom(int groupId, Field& threat, float ax, float ay, int cls, float snapped, const FleeSettings& fs)
 		{
 			FieldKey fleeKey; fleeKey.kind = FieldKind::Flee; fleeKey.cls = cls; fleeKey.range = fs.safeCells;
 			fleeKey.extra = (int)std::lround(fs.stretch * 100.f);
-			if (threatKey.kind == FieldKind::Nearest) { fleeKey.x = threatKey.x; fleeKey.y = -1; } // (y = -1: never a cell)
-			else { fleeKey.x = threatKey.x; fleeKey.y = threatKey.y; }
+			fleeKey.x = groupId;
 			Field& flee = Get(fleeKey, snapped);
 			// Its starting values are one per cell, made from the threat's field: room for them first (a flee field
 			// for every safe distance and stretch asked for would otherwise pile up while waiting to be worked out)
@@ -985,9 +1021,8 @@ namespace FlowPath
 
 			// Safe already? Judged on the threat's own field, by path cost like the flee map (slow terrain counts as
 			// farther, fast terrain as nearer)
-			const Field* const t = threatKey.kind == FieldKind::Nearest ? (threat.ready ? &threat : nullptr) : Ready(threatKey, threat);
-			if (!t) return Sample();
-			const Sample fromThreat = SampleField(map, *t, ax, ay, Aim(), 0.f, true);
+			if (!threat.ready) return Sample();
+			const Sample fromThreat = SampleField(map, threat, ax, ay, Aim(), 0.f, true);
 			if (!fromThreat.reachable || (fs.safe > 0.f && fromThreat.distance >= fs.safe))
 			{
 				Sample s;
@@ -1012,6 +1047,12 @@ namespace FlowPath
 			return s;
 		}
 
+		// Whether the flee field's starting values are to be made (again) from the threat's field, which is ready.
+		bool FleeNeedsSeeds(const Field& flee, const Field& threat) const
+		{
+			if (flee.hasTarget && flee.sourceBuilds == threat.builds) return false; // already made from this
+			return threat.ready && threat.builtMapVersion == map.version;          // (else wait for the threat's field)
+		}
 		// Known from roguelike games as a "flee map". Start from the threat's field, where each cell holds its distance
 		// from the threat, D. Turn it upside down and stretch it: every cell starts at stretch * (safe - D), so the
 		// cells farthest from the threat start lowest, and every cell at the safe distance or beyond (or out of the
@@ -1020,12 +1061,6 @@ namespace FlowPath
 		// downhill on that leads away from the threat, around walls and out of dead ends: a dead end only scores well
 		// if it really is far away, and with a larger stretch a route past the threat to open space beats backing into
 		// a corner.
-		// Whether the flee field's starting values are to be made (again) from the threat's field, which is ready.
-		bool FleeNeedsSeeds(const Field& flee, const Field& threat) const
-		{
-			if (flee.hasTarget && flee.sourceBuilds == threat.builds) return false; // already made from this
-			return threat.ready && threat.builtMapVersion == map.version;          // (else wait for the threat's field)
-		}
 		void PrepareFlee(Field& flee, const Field& threat, float safeCells, float k) const
 		{
 			if (!FleeNeedsSeeds(flee, threat)) return;

@@ -15,6 +15,12 @@ static const float NaN = std::numeric_limits<float>::quiet_NaN();
 static bool Finite(const Sample& s) { return std::isfinite(s.vec.x) && std::isfinite(s.vec.y) && (std::isfinite(s.distance) || s.distance == Inf); }
 static double Ms(std::chrono::steady_clock::time_point t0) { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); }
 
+// Everybody touching the clump round the ones in `core`, however little of the room it fills.
+static std::vector<char> Clump(const Crowd& c, const std::vector<char>& core)
+{
+	return c.ReachedByPackedClump(core, std::vector<float>(c.agents.size(), 0.f), [](float) { return 0.f; });
+}
+
 int main()
 {
 	// ---- Values that are not numbers, or far outside the map ------------------------------------------------
@@ -209,7 +215,7 @@ int main()
 			ok = ok && std::isfinite(p.x) && std::isfinite(p.y);
 		}
 		std::vector<char> core(c.agents.size(), 0); core[0] = 1;
-		const std::vector<char> reached = c.ReachedByClump(core);
+		const std::vector<char> reached = Clump(c, core);
 		printf("      2000 objects on one spot: %.1f ms\n", Ms(t0));
 		CHECK(ok, "objects stacked on one spot get finite pushes");
 		CHECK(c.Find(99999) == nullptr, "an object at a position that is not a number is left out of the crowd");

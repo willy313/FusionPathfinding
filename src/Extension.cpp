@@ -25,8 +25,9 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 	objCExtPtr(objCExtPtr), Runtime(this, objCExtPtr), FusionDebugger(this)
 #endif
 {
-	// The ID numbers are their places in the menus (counted from the top), which is also their order in DarkExt.json
-	// and in Extension.hpp. test/check_signatures.py checks that all three agree.
+	// The ID numbers are the places in the lists of DarkExt.json. Until the first release they are also the places in
+	// the menus; after it they must never change, or events in existing projects break (see the README, "For
+	// developers"). test/check_signatures.py checks all of this.
 	LinkAction(0, AddObjectsAsObstacles);
 	LinkAction(1, AddBackdropObstacles);
 	LinkAction(2, RemoveObjectsAsObstacles);
@@ -49,7 +50,7 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 	LinkAction(19, RebuildMap);
 	LinkAction(20, RebuildMapToFitFrame);
 	LinkAction(21, LimitCellsPerFrame);
-	LinkAction(22, SetDestinationPrecision);
+	LinkAction(22, SetTargetFollowCells);
 	LinkAction(23, SetMovingTargetUpdate);
 	LinkAction(24, SetMaxChaseDistance);
 	LinkAction(25, SetCrowdSpreading);
@@ -94,9 +95,14 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 	LinkExpression(19, RememberedPaths);
 	LinkExpression(20, LastWarning);
 
-	// "On warning" is triggered for the warnings from here on (including those the properties give just below)
+	// Warnings: a new frame starts, so ones silenced before are given again. "On warning" is triggered for the warnings
+	// from here on (including those the properties give just below).
+	FlowLog::Log::Get().output = FusionRuntime::DebugOutput;
+	FlowLog::Log::Get().ForgetRepeats();
 	warningsSeen = FlowLog::Log::Get().Count();
 
+	// Nothing may be thrown out of here: DarkEdif does not catch it, and the game would end
+	FP_TRY
 	// Properties set in the Fusion editor
 	const int cell = (std::max)(2, (int)edPtr->Props.GetPropertyNum("Pathfinding resolution: cell size (pixels)"sv));
 	int width = (int)edPtr->Props.GetPropertyNum("Map width (cells, 0 = whole frame)"sv);
@@ -133,6 +139,10 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 		const std::string& last = FlowLog::Log::Get().Last();
 		out = last.empty() ? std::tstring(_T("none")) : DarkEdif::UTF8ToTString(last);
 	}, nullptr, 500);
+	FP_CATCH_VOID("Create")
+	// Something went wrong before there was a map (out of memory): one cell, so everything else can go on
+	if (sys.map.CellCount() == 0)
+		sys.ResizeMap(1, 1, 16.f, 0.f, 0.f);
 }
 
 Extension::~Extension()
@@ -166,8 +176,8 @@ void Extension::ForgetDestroyedObjects()
 	}
 	std::vector<int> gone;
 	for (const auto& area : sys.map.terrain)
-		if (area.first >= 0 && !Runtime.RunObjPtrFromFixed(area.first)) // negative keys are areas given by position
-			gone.push_back(area.first);
+		if (!FlowPath::Map::IsPositionArea(area.first) && !Runtime.RunObjPtrFromFixed((int)area.first))
+			gone.push_back((int)area.first);
 	for (const int key : gone)
 		sys.map.RemoveTerrain(key);
 	for (auto it = fleeing.begin(); it != fleeing.end();)
@@ -183,7 +193,7 @@ REFLAG Extension::Handle()
 	if (readBackdropsOnStart)
 	{
 		readBackdropsOnStart = false;
-		ReadBackdrops(-1, sys.map.AllCells(), false);
+		AddBackdrops(-1); // (all layers)
 	}
 	// Backdrop refreshes asked for in the last two frames, read again now that Fusion has added what was pasted
 	if (!laterRefreshes.empty())
@@ -192,7 +202,7 @@ REFLAG Extension::Handle()
 		laterRefreshes.clear();
 		for (LaterRefresh r : todo)
 		{
-			ReadBackdrops(r.fusionLayer, r.all ? sys.map.AllCells() : sys.map.RectToCells(r.x0, r.y0, r.x1, r.y1), true);
+			ReadBackdropsAgain(r.all ? sys.map.AllCells() : sys.map.RectToCells(r.x0, r.y0, r.x1, r.y1));
 			if (--r.framesLeft > 0)
 				laterRefreshes.push_back(r);
 		}
@@ -208,6 +218,7 @@ REFLAG Extension::Handle()
 	// Objects with personal space: note where everybody is this frame
 	if (!avoidGroups.empty())
 		RefreshAgents();
+	WarnBigMap();
 	// Forgets path fields nobody asks for any more, and continues calculations within the per-frame limit
 	sys.Update();
 	// When paths in use had to be dropped for memory in the last frame, say so (once a second at most, and five times
@@ -239,6 +250,20 @@ REFLAG Extension::Handle()
 	FP_CATCH("Handle", REFLAG::NONE)
 }
 
+// On a big map, working out one path takes long enough to be seen as a stutter (14 ms for 512 x 512 cells on a fast
+// computer; a game at 60 frames per second has 16 for everything). When as much as that was done in one frame and the
+// work is not spread over frames, says once what helps.
+void Extension::WarnBigMap()
+{
+	constexpr std::size_t BigMap = 100000, MuchWork = 250000; // cells
+	const std::size_t cells = sys.map.CellCount(), built = sys.CellsBuiltThisFrame();
+	if (bigMapWarned || sys.cellsPerFrame != 0 || cells <= BigMap || built <= MuchWork)
+		return;
+	bigMapWarned = true;
+	FlowLog::Warn("BigMap", "This map has %d cells, and %d were gone through for paths in one frame, which can make the game stutter. "
+		"\"Limit path calculations per frame\" spreads that over frames: try %d, a quarter of the map", (int)cells, (int)built, (int)(cells / 4));
+}
+
 // Triggers "On warning" once for each warning given since the last time (at most FlowLog::Log::MaxKept per frame:
 // a warning given by the events of "On warning" itself waits for the next frame). Not done the moment a warning is
 // given, because that is often in the middle of another action, condition or expression.
@@ -250,45 +275,10 @@ void Extension::ReportWarnings()
 	while (warningsSeen < until && log.Next(warningsSeen, w))
 	{
 		currentWarning = w;
-		Runtime.GenerateEvent(12);
+		Runtime.GenerateEvent(OnWarningId);
 	}
 	currentWarning.clear(); // (outside "On warning", LastWarning$ gives the latest)
 }
-
-#if PAUSABLE_EXTENSION
-// Called when Fusion runtime is pausing - not just the F3 pause dialog
-void Extension::FusionRuntimePaused()
-{
-
-}
-
-// Called when Fusion runtime is resuming after a pause
-void Extension::FusionRuntimeContinued()
-{
-
-}
-#endif // PAUSABLE_EXTENSION
-
-#if TEXT_OEFLAG_EXTENSION
-/* Triggered when the runtime changes the font name or size via built-in actions
- * @param colorEdit If true, font color was edited. If false, the font typeface was.
- * @param rect		If not null, contains a hint as to what size the object should be.
- *					This is based on differences between original font size and current one.
- *					You can ignore this hint, but it indicates you may want to call
- *					rdPtr->get_roc()->SetSize(). */
-void Extension::OnFontChanged(bool colorEdit, DarkEdif::Rect * rect)
-{
-	// Prevent warnings about unused variables
-	(void)colorEdit;
-	(void)rect;
-
-	// We could call Runtime.Redraw() to redraw ext immediately,
-	// but we'll be patient and wait for next event tick
-	rdPtr->get_roc()->set_changed(true);
-	Runtime.Rehandle();
-}
-
-#endif
 
 #if DARKEDIF_DISPLAY_TYPE == DARKEDIF_DISPLAY_MANUAL
 
@@ -303,51 +293,31 @@ void Extension::Display()
 }
 
 
-void Extension::GetZoneInfos()
-{
-	// You can safely do nothing here. Some extensions do:
-	// rdPtr->get_rHo()->set_ImgWidth()/set_ImgHeight()
-	// but it is done automatically in CF2.5, so shouldn't be necessary.
-}
-
-DarkEdif::Surface * Extension::GetDisplaySurface()
-{
-	// Old style MMF2 fade-in/fade-out transistions requires this function,
-	// Auto-rendering of Sprite effects (alpha coeff etc) will be applied by returning a surface here.
-	// If you have multiple surfaces, you should can return null here and draw them yourself.
-	// If you return null here, Display() will be called instead.
-	return nullptr;
-}
-DarkEdif::CollisionMask * Extension::GetCollisionMask(std::uint32_t flags)
-{
-	// If your ext supports fine collision, you should return the collision mask corresponding to
-	// which pixels have collision and which don't. DarkEdif::Surface can generate collision masks,
-	// but it can be computationally expensive.
-	// If your ext uses only box collision, DE will detect that and never call this function.
-	(void)flags;
-
-	return nullptr;
-}
+// DarkEdif asks for these too: Fusion works out the object's rectangle itself, and as the object draws itself (Display)
+// it has no image or collision mask to give.
+void Extension::GetZoneInfos() {}
+DarkEdif::Surface* Extension::GetDisplaySurface() { return nullptr; }
+DarkEdif::CollisionMask* Extension::GetCollisionMask(std::uint32_t) { return nullptr; }
 
 #endif // DARKEDIF_DISPLAY_MANUAL
 
-// These are called if there's no function linked to an ID
-
+// DarkEdif calls these for an ID without a function (a DarkExt.json that does not match the Link calls above, which
+// check_signatures.py prevents). A warning, not a message box: that would stop a player's game.
 void Extension::UnlinkedAction(int ID)
 {
-	DarkEdif::MsgBox::Error(_T("Extension::UnlinkedAction() called"), _T("Running a fallback for action ID %d. Make sure you ran LinkAction()."), ID);
+	FlowLog::Warn("UnlinkedAction", "Action %d is unknown to this version of the extension", ID);
 }
 
 long Extension::UnlinkedCondition(int ID)
 {
-	DarkEdif::MsgBox::Error(_T("Extension::UnlinkedCondition() called"), _T("Running a fallback for condition ID %d. Make sure you ran LinkCondition()."), ID);
+	FlowLog::Warn("UnlinkedCondition", "Condition %d is unknown to this version of the extension", ID);
 	return 0;
 }
 
 long Extension::UnlinkedExpression(int ID)
 {
-	DarkEdif::MsgBox::Error(_T("Extension::UnlinkedExpression() called"), _T("Running a fallback for expression ID %d. Make sure you ran LinkExpression()."), ID);
-	// Unlinked A/C/E is fatal error, but try not to return null string and definitely crash it
+	FlowLog::Warn("UnlinkedExpression", "Expression %d is unknown to this version of the extension", ID);
+	// (a string expression must give a string: Fusion would crash on none)
 	if ((std::size_t)ID < Edif::SDK->ExpressionInfos.size() && Edif::SDK->ExpressionInfos[ID]->Flags.ef == ExpReturnType::String)
 		return (long)Runtime.CopyString(_T(""));
 	return 0;
@@ -402,7 +372,8 @@ void Extension::DebugNoteType(HeaderObject* ho)
 void Extension::RefreshAgents()
 {
 	sys.crowd.Clear();
-	for (const AvoidGroup& g : avoidGroups)
+	const auto addInstances = [this](const AvoidGroup& g)
+	{
 		for (auto pObj : DarkEdif::ObjectIterator(rhPtr, g.oil, DarkEdif::Selection::All))
 		{
 			if (!pObj)
@@ -419,6 +390,13 @@ void Extension::RefreshAgents()
 			a.pathR = PathRadius(ho, sizePercent);                 // what pathfinding uses for this object
 			sys.crowd.Add(a); // Crowd ignores unusable values (not finite, absurd sizes)
 		}
+	};
+	// An object can be in here twice, by its own type and through a qualifier (a negative list number). It counts once,
+	// as it was added first (Crowd::Rebuild): its own type's personal space goes before a qualifier's.
+	for (const AvoidGroup& g : avoidGroups)
+		if (g.oil >= 0) addInstances(g);
+	for (const AvoidGroup& g : avoidGroups)
+		if (g.oil < 0) addInstances(g);
 	sys.crowd.Rebuild();
 	sys.UpdateSpacing();
 }
@@ -629,7 +607,9 @@ void Extension::DebugDraw()
 	{
 		const auto add = [&](short oil) { if (oil >= 0 && std::find(shown.begin(), shown.end(), oil) == shown.end()) shown.push_back(oil); };
 		for (const short oil : debugSeenTypes) add(oil);
-		for (const AvoidGroup& g : avoidGroups) add(g.oil);
+		for (const AvoidGroup& g : avoidGroups) // (each object type of a qualifier)
+			for (objInfoList* const type : DarkEdif::QualifierOIListIterator(rhPtr, g.oil, DarkEdif::Selection::All))
+				if (type) add(rhPtr->GetOIListIndexFromOi(type->get_Oi()));
 	}
 	for (std::size_t n = 0; n < shown.size(); ++n)
 	{

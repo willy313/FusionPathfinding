@@ -98,11 +98,11 @@ public:
 	bool UpdateMaskObstacles();         // all of them, now; true if the map changed
 	// Backdrop refreshes to do again on the next frames: Fusion adds an image pasted into the background to its
 	// obstacles only after the events have run, so a refresh in the same event as the paste would miss it (see Handle)
-	struct LaterRefresh { int fusionLayer; bool all; float x0, y0, x1, y1; int framesLeft; };
+	struct LaterRefresh { bool all; float x0, y0, x1, y1; int framesLeft; };
 	std::vector<LaterRefresh> laterRefreshes;
-	void RefreshAgain(int fusionLayer, bool all, float x0, float y0, float x1, float y1);
-	// The Fusion layers backdrops were read from (-1 = all), so they can be read again at another cell size (a layer
-	// only refreshed in an area counts too: at another cell size it is read in full)
+	void RefreshLater(bool all, float x0, float y0, float x1, float y1);
+	// The Fusion layers backdrops were read from (-1 = all), so all of them can be read again: when any is refreshed,
+	// and at another cell size (a layer only refreshed in an area counts too)
 	std::vector<int> backdropLayers;
 	// Object types whose instances keep their distance from each other (see Crowd.hpp): personal space around the
 	// hotspot (radius 0 = automatic; minRadius 0 = the same as radius)
@@ -123,6 +123,9 @@ public:
 	std::uint64_t nextMemoryWarning = 0; // (frame)
 	std::string currentWarning;
 	void ReportWarnings();
+	static constexpr int OnWarningId = 12; // the ID of the condition "On warning" (check_signatures.py checks it)
+	bool bigMapWarned = false;
+	void WarnBigMap();
 
 	// ======================================
 	// Shared by actions, conditions and expressions (Extension.cpp)
@@ -162,7 +165,10 @@ public:
 	void FrameSizeInCells(int cellSize, int& width, int& height) const;
 	void ApplyObjectObstacles(bool add);
 	void ForgetObjectObstacle(int fixedValue);
-	void ReadBackdrops(int fusionLayer, const FlowPath::CellRect& area, bool clearFirst);
+	void ReadBackdropLayer(int fusionLayer, const FlowPath::CellRect& cells);
+	void UseBackdropLayer(int fusionLayer);
+	void AddBackdrops(int fusionLayer);
+	void ReadBackdropsAgain(const FlowPath::CellRect& area);
 	void ApplyObjectTerrain(bool add, const std::string& name, float multiplier);
 
 	// ======================================
@@ -225,7 +231,7 @@ public:
 	void RebuildMapToFitFrame(int cellSize);
 	// Performance
 	void LimitCellsPerFrame(int cells);
-	void SetDestinationPrecision(int cells);
+	void SetTargetFollowCells(int cells);
 	void SetMovingTargetUpdate(int frames);
 	void SetMaxChaseDistance(int pixels);
 	void SetCrowdSpreading(int strength);
@@ -292,30 +298,15 @@ public:
 	// Runs every tick of Fusion's runtime, can be toggled off and back on
 	REFLAG Handle();
 
-#if TEXT_OEFLAG_EXTENSION
-	// Extension text struct. Required for text exts.
-	DarkEdif::FontInfoMultiPlat font;
-	void OnFontChanged(bool colorEdit, DarkEdif::Rect* rc);
-#endif
-#if DARKEDIF_DISPLAY_TYPE == DARKEDIF_DISPLAY_SIMPLE
-	// Extension display surface ptr. Required for simple display exts.
-	DarkEdif::Surface * surf = nullptr;
-#elif DARKEDIF_DISPLAY_TYPE == DARKEDIF_DISPLAY_MANUAL
+#if DARKEDIF_DISPLAY_TYPE == DARKEDIF_DISPLAY_MANUAL
 	void Display();
 	void GetZoneInfos();
 	DarkEdif::Surface * GetDisplaySurface();
 	DarkEdif::CollisionMask * GetCollisionMask(std::uint32_t flags);
 #endif
 
-	// These are called if there's no function linked to an ID
+	// DarkEdif calls these for an ID without a function
 	void UnlinkedAction(int ID);
 	long UnlinkedCondition(int ID);
 	long UnlinkedExpression(int ID);
-
-#if PAUSABLE_EXTENSION
-	// Called when Fusion runtime is pausing - not just the F3 pause dialog
-	void FusionRuntimePaused();
-	// Called when Fusion runtime is resuming after a pause
-	void FusionRuntimeContinued();
-#endif // PAUSABLE_EXTENSION
 };

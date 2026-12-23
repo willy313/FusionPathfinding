@@ -59,9 +59,13 @@ jobs:
       - name: Build (Unicode editor + runtime) - used by Fusion 2.5
         shell: pwsh
         run: |
+          # DARKEDIF_LOG_MIN_LEVEL 5: DarkEdif only reports warnings and errors. By default it also writes a line to the
+          # debug output for every object parameter it reads, which slows down events that run every frame.
+          # (The CL variable adds options to every compile; there, # stands for =.)
           # The SDK props write into $(SolutionDir); building a lone project leaves it unset, so pass it by environment.
           $sd = (Resolve-Path "sdk").Path + "\"
           $env:SolutionDir = $sd
+          $env:CL = "/DDARKEDIF_LOG_MIN_LEVEL#5"
           $proj = "sdk\DarkEdif\DarkEdif Template\DarkEdif Template.Windows.vcxproj"
           foreach ($cfg in @("Edittime Unicode", "Runtime Unicode")) {
             msbuild $proj "/p:Configuration=$cfg" /p:Platform=Win32 "/p:SolutionDir=$sd" /m /v:minimal
@@ -74,6 +78,7 @@ jobs:
         run: |
           $sd = (Resolve-Path "sdk").Path + "\"
           $env:SolutionDir = $sd
+          $env:CL = "/DDARKEDIF_LOG_MIN_LEVEL#5"
           $proj = "sdk\DarkEdif\DarkEdif Template\DarkEdif Template.Windows.vcxproj"
           foreach ($cfg in @("Edittime", "Runtime")) {
             msbuild $proj "/p:Configuration=$cfg" /p:Platform=Win32 "/p:SolutionDir=$sd" /m /v:minimal
@@ -93,6 +98,15 @@ jobs:
           Write-Host "Built files:"
           Get-ChildItem -Path out -Recurse -File | ForEach-Object { Write-Host $_.FullName }
           if (-not (Get-ChildItem -Path out -Recurse -Filter "*.mfx")) { throw "No .mfx files were produced" }
+          # DarkEdif's debug lines must be compiled out (see the build step): one of their texts must not be in the
+          # files, while the text of an error, which stays, must be (or this check looks in the wrong way).
+          Get-ChildItem -Path "out\Data\Runtime\Unicode", "out\Extensions\Unicode" -Recurse -Filter "*.mfx" -ErrorAction SilentlyContinue | ForEach-Object {
+            $bytes = [System.IO.File]::ReadAllBytes($_.FullName)
+            $text = [System.Text.Encoding]::Unicode.GetString($bytes) + [System.Text.Encoding]::Unicode.GetString($bytes, 1, $bytes.Length - 1)
+            $debug = $text.Contains("Returning OiList"); $error1 = $text.Contains("should not have been passed to GetOIListIndexFromOi")
+            Write-Host "$($_.FullName): debug lines $debug, errors $error1"
+            if ($debug -or -not $error1) { throw "DarkEdif's debug lines are still in $($_.Name)" }
+          }
           Copy-Item "INSTALL.txt" "out\INSTALL.txt"
 
       - name: Upload
