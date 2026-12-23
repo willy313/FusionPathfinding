@@ -1,0 +1,30 @@
+name: Compare with an earlier version
+
+# Whether this version gives exactly the same results as an earlier one, and how fast both are, built with the compiler
+# and for the processor type Fusion uses (Windows, 32-bit). See test/compare_versions.py.
+# Run: Actions tab -> "Compare with an earlier version" -> Run workflow (also on every push to the branch below).
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: The earlier version (commit or tag)
+        required: true
+  push:
+    branches: [claude/faster-pathfinding]
+
+jobs:
+  compare:
+    runs-on: windows-2022
+    steps:
+      - name: Checkout this repo
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Compare
+        shell: cmd
+        env:
+          COMMIT: ${{ inputs.commit || '9983617f72f4e1892ce39e5ffeb0a9cfcb5c04c9' }}
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvarsall.bat" x86
+          python test\compare_versions.py %COMMIT%

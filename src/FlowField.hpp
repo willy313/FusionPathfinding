@@ -5,6 +5,7 @@
 //  PathField.hpp      a path field: the way to a destination from everywhere, for one object size
 //  Crowd.hpp          personal space: objects keeping their distance from each other
 //  Unstick.hpp        freeing objects whose body is stuck against a wall
+//  AnswerMemory.hpp   remembers answers, so asking the same several times per frame costs very little
 //  DebugPictures.hpp  what the on-screen debug drawing shows (rectangles in frame coordinates)
 //  FlowField.hpp      (this file) System: remembers path fields and answers "which way from A to B?"
 //
@@ -27,6 +28,7 @@
 #include "PathField.hpp"
 #include "Crowd.hpp"
 #include "Unstick.hpp"
+#include "AnswerMemory.hpp"
 #include "DebugPictures.hpp"
 
 namespace FlowPath
@@ -138,6 +140,7 @@ namespace FlowPath
 		Map map;
 		Crowd crowd;                           // objects with personal space (refreshed every frame by the extension)
 		Unsticker unstick;                     // which objects on their way do not get anywhere, and helping them
+		AnswerMemory answers;                  // the answers of Query, for when the same is asked again
 		std::unordered_map<FieldKey, Field, FieldKeyHash> fields; // the remembered destinations
 		std::uint64_t tick = 0;                // frames counted by Update()
 		std::size_t maxFields = 0;             // how many fields to remember at most; 0 = up to 256
@@ -195,16 +198,26 @@ namespace FlowPath
 		// Direction, ...) costs only once.
 		Sample Query(float ax, float ay, float bx, float by, float radiusPx, int targetId = NoTarget)
 		{
-			if (std::isnan(ax) || std::isnan(ay) || std::isnan(bx) || std::isnan(by)) return Sample();
-			ax = SafeCoordinate(ax); ay = SafeCoordinate(ay); bx = SafeCoordinate(bx); by = SafeCoordinate(by);
-			if (!(radiusPx > 0.f)) radiusPx = 0.f;
+			if (!MakeUsable(ax, ay, bx, by, radiusPx)) return Sample();
 			map.Refresh();
-			const LastQuestion q = { true, ax, ay, bx, by, radiusPx, targetId, tick, map.version, Settings(), Sample() };
-			if (last.Same(q)) return last.answer;
+			const Question q = { ax, ay, bx, by, radiusPx, targetId, tick, map.version, Settings() };
+			if (hasLast && q == lastQuestion) return lastAnswer;
 			++question;
-			last = q;
-			last.answer = AskSingle(ax, ay, bx, by, radiusPx, targetId);
-			return last.answer;
+			hasLast = true;
+			lastQuestion = q;
+			lastAnswer = AskSingle(ax, ay, bx, by, radiusPx, targetId);
+			return lastAnswer;
+		}
+
+		// Whether A has a clear path to B: the same as Query(...).Clear(), but much quicker, because the direction and
+		// the distance are not worked out. (If those are needed too, for the same object, ask Query for all of it.)
+		bool HasClearPath(float ax, float ay, float bx, float by, float radiusPx, int targetId = NoTarget)
+		{
+			if (!MakeUsable(ax, ay, bx, by, radiusPx)) return false;
+			map.Refresh();
+			++question;
+			const Field* const way = WaysTo(bx, by, radiusPx, targetId).plain;
+			return way && !AimFor(*way, bx, by).blocked && HasWay(map, *way, ax, ay);
 		}
 
 		// ---- Personal space that gives way ----
@@ -237,13 +250,9 @@ namespace FlowPath
 				// Getting on: moved more than half its space since the anchor
 				const float mx = a.x - s.ax, my = a.y - s.ay;
 				if (mx * mx + my * my > 0.25f * a.rMax * a.rMax) { s.ax = a.x; s.ay = a.y; s.anchorTick = tick; }
-				bool touching = false;
-				crowd.ForEachNear(a.x, a.y, a.r + crowd.MaxRadius(), [&](const Agent& o) {
-					if (touching || o.id == a.id) return;
-					const float dx = a.x - o.x, dy = a.y - o.y, range = (a.r + o.r) * 1.05f;
-					touching = dx * dx + dy * dy <= range * range;
-				});
-				const bool stuck = touching && tick - s.anchorTick >= (std::uint64_t)(std::max)(stuckTicks, 1);
+				// (Looking at its neighbours takes the most time here, so that is only done if it is not getting on)
+				const bool gettingOn = tick - s.anchorTick < (std::uint64_t)(std::max)(stuckTicks, 1);
+				const bool stuck = !gettingOn && crowd.Touches(a);
 				s.squeeze = stuck ? (std::min)(1.f, s.squeeze + 1.f / (float)(std::max)(squeezeTicks, 1))
 					: (std::max)(0.f, s.squeeze - 1.f / (float)(std::max)(growTicks, 1));
 				a.r = a.rMax - s.squeeze * (a.rMax - a.rMin);
@@ -486,6 +495,7 @@ namespace FlowPath
 			for (auto it = spacing.begin(); it != spacing.end();)
 				it = (it->second.seen + 2 < tick) ? spacing.erase(it) : std::next(it);
 			unstick.ForgetIdle(tick);
+			answers.NextFrame();
 			map.Refresh();
 			for (auto it = fields.begin(); it != fields.end();)
 				it = (tick - it->second.lastUsed > idleTicks) ? fields.erase(it) : std::next(it);
@@ -557,7 +567,8 @@ namespace FlowPath
 			lastReady.clear();
 			lastRecorded = FieldKey();
 			follows.clear();
-			last.valid = false;
+			hasLast = false;
+			answers.Clear();
 		}
 
 	private:
@@ -576,11 +587,21 @@ namespace FlowPath
 		// Counts questions (each public Query..., CrowdReached, Acquire, and each frame): the fields one uses are
 		// marked with its number and never forgotten while it runs (see ForgetOne)
 		std::uint64_t question = 0;
+		std::uint32_t lastFieldId = 0;         // the number the newest field got (Field::id)
 		std::size_t builtThisFrame = 0;        // cells worked out in this frame (see Build)
 		FieldKey lastFieldKey;
 		// "Update moving targets every N frames": per target object and size class, the cell its path currently leads to
 		struct Follow { int cx = 0, cy = 0; std::uint64_t switched = 0, used = 0; };
 		std::unordered_map<std::uint64_t, Follow> follows;
+
+		// Makes sure the numbers of a question can be worked with. False if a position is not a number.
+		static bool MakeUsable(float& ax, float& ay, float& bx, float& by, float& radiusPx)
+		{
+			if (std::isnan(ax) || std::isnan(ay) || std::isnan(bx) || std::isnan(by)) return false;
+			ax = SafeCoordinate(ax); ay = SafeCoordinate(ay); bx = SafeCoordinate(bx); by = SafeCoordinate(by);
+			if (!(radiusPx > 0.f)) radiusPx = 0.f;
+			return true;
+		}
 
 		struct SettingValues
 		{
@@ -591,21 +612,23 @@ namespace FlowPath
 			}
 		};
 		SettingValues Settings() const { return { cellsPerFrame, precision, followEvery, maxChaseDistance }; }
-		struct LastQuestion
+		// The question Query was asked last, and its answer
+		struct Question
 		{
-			bool valid = false;
-			float ax = 0.f, ay = 0.f, bx = 0.f, by = 0.f, radius = 0.f;
-			int targetId = NoTarget;
-			std::uint64_t tick = 0;
-			std::uint32_t mapVersion = 0;
-			SettingValues settings = {};
-			Sample answer;
-			bool Same(const LastQuestion& q) const
+			float ax, ay, bx, by, radius;
+			int targetId;
+			std::uint64_t tick;
+			std::uint32_t mapVersion;
+			SettingValues settings;
+			bool operator==(const Question& q) const
 			{
-				return valid && q.valid && tick == q.tick && mapVersion == q.mapVersion && settings == q.settings &&
+				return tick == q.tick && mapVersion == q.mapVersion && settings == q.settings &&
 					ax == q.ax && ay == q.ay && bx == q.bx && by == q.by && radius == q.radius && targetId == q.targetId;
 			}
-		} last;
+		};
+		bool hasLast = false;
+		Question lastQuestion = {};
+		Sample lastAnswer;
 
 		int Precision() const { return (std::min)((std::max)(precision, 1), 64); }
 		// Chase range in cells (0 = no limit). With destination precision, fields grow from the middle of a block,
@@ -682,6 +705,7 @@ namespace FlowPath
 				while (fields.size() >= FieldLimit() && ForgetOne()) {}
 				it = fields.emplace(key, Field()).first;
 				Field& f = it->second;
+				f.id = ++lastFieldId;
 				f.radius = snappedRadius;
 				switch (key.kind)
 				{
@@ -787,57 +811,60 @@ namespace FlowPath
 			const auto prev = lastReady.find(family);
 			if (prev == lastReady.end()) return nullptr;
 			const auto old = fields.find(prev->second);
-			return (old != fields.end() && old->second.ready) ? &old->second : nullptr;
+			if (old == fields.end() || !old->second.ready) return nullptr;
+			old->second.question = question; // (not to be forgotten while this question still reads it)
+			return &old->second;
 		}
 
-		Sample AskSingle(float ax, float ay, float bx, float by, float radiusPx, int targetId)
+		// The fields that lead to B for this size, worked out if needed. Null while there is none that is ready.
+		struct Ways
+		{
+			const Field* plain = nullptr;      // the way there
+			const Field* roundCrowd = nullptr; // the way there round the crowd that stands at B, if there is one
+		};
+		// Every question about a way to B comes through here, also one that needs only the plain way: the moment the way
+		// round the crowd is brought up to date decides how the crowd moves, so it must not depend on what is asked.
+		Ways WaysTo(float bx, float by, float radiusPx, int targetId)
 		{
 			int cls; float snapped;
 			SizeClass(radiusPx, cls, snapped);
 			const FieldKey key = SingleKey(bx, by, cls, targetId);
-			// With a crowd round the destination, the way there goes round it (only the direction: distances, and
-			// whether it has arrived, stay those of the plain path)
-			Sample around;
-			if (CrowdCost() > 0.f)
-			{
-				const auto r = crowdRoutes.find(RouteKey(bx, by, targetId));
-				if (r != crowdRoutes.end() && tick - r->second.tick <= 1 && !r->second.cells.empty())
-				{
-					FieldKey ck = key;
-					ck.extra = 1;
-					Field& cf = Get(ck, snapped);
-					// Worked out only as far as the crowd needs (see RecordCrowd), and a quarter farther: so a crowd that
-					// spreads out a little stays within it
-					const float need = (float)(key.range > 0 ? (std::min)(key.range, r->second.rangeCells) : r->second.rangeCells);
-					// New costs, or a longer way, at most every few frames: each one means working the path out again
-					if ((cf.extraHash != r->second.hash || need > cf.range) && (cf.extraTick == 0 || tick - cf.extraTick >= CrowdEvery()))
-					{
-						cf.range = key.range > 0 ? (std::min)((float)key.range, need * 1.25f) : need * 1.25f;
-						cf.SetExtraCost(r->second.cells);
-						cf.extraHash = r->second.hash; cf.extraTick = tick;
-					}
-					Build(cf);
-					if (const Field* const use = Ready(ck, cf))
-					{
-						around = SampleField(map, *use, ax, ay, AimAt(*use, bx, by, use->startCX, use->startCY), Approach());
-						around.routeBuild = use->builds;
-						const int here = map.Index(ClampX(map.CellX(ax)), ClampY(map.CellY(ay)));
-						around.routeCrowdCost = use->viaExtra.empty() ? 0.f : use->viaExtra[(std::size_t)here];
-					}
-				}
-			}
+			Ways ways;
+			if (const CrowdRoute* const crowdAtB = CrowdAt(bx, by, targetId))
+				ways.roundCrowd = WayRoundCrowd(*crowdAtB, key, snapped);
 			Field& f = Get(key, snapped);
 			Build(f);
-			const Field* const use = Ready(key, f);
-			if (!use) return Sample();
-			Sample s = SampleField(map, *use, ax, ay, AimAt(*use, bx, by, use->startCX, use->startCY), Approach());
-			if (around.reachable && s.reachable && !s.atTarget && (around.vec.x != 0.f || around.vec.y != 0.f))
-			{
-				s.vec = around.vec;
-				s.routeLeft = around.distance;
-				s.routeBuild = around.routeBuild;
-				s.routeCrowdCost = around.routeCrowdCost;
-			}
+			ways.plain = Ready(key, f);
+			return ways;
+		}
+
+		Sample AskSingle(float ax, float ay, float bx, float by, float radiusPx, int targetId)
+		{
+			const Ways ways = WaysTo(bx, by, radiusPx, targetId);
+			if (!ways.plain) return Sample();
+			AnswerSource source;
+			source.ax = ax; source.ay = ay; source.bx = bx; source.by = by;
+			source.approach = Approach();
+			source.mapVersion = map.version;
+			source.field = ways.plain->id; source.builds = ways.plain->builds;
+			if (ways.roundCrowd) { source.crowdField = ways.roundCrowd->id; source.crowdBuilds = ways.roundCrowd->builds; }
+			return answers.Get(source, [&]() { return WorkOut(ways, ax, ay, bx, by); });
+		}
+
+		// The answer the fields give for the way from A to B. With a crowd round B, the way there goes round it (only the
+		// direction: distances, and whether it has arrived, stay those of the plain path).
+		Sample WorkOut(const Ways& ways, float ax, float ay, float bx, float by) const
+		{
+			Sample s = SampleField(map, *ways.plain, ax, ay, AimFor(*ways.plain, bx, by), Approach());
+			if (!ways.roundCrowd || !s.reachable || s.atTarget) return s;
+			const Field& round = *ways.roundCrowd;
+			const Sample around = SampleField(map, round, ax, ay, AimFor(round, bx, by), Approach());
+			if (!around.reachable || (around.vec.x == 0.f && around.vec.y == 0.f)) return s;
+			s.vec = around.vec;
+			s.routeLeft = around.distance;
+			s.routeBuild = round.builds;
+			const int here = map.Index(ClampX(map.CellX(ax)), ClampY(map.CellY(ay)));
+			s.routeCrowdCost = round.viaExtra.empty() ? 0.f : round.viaExtra[(std::size_t)here];
 			return s;
 		}
 
@@ -850,6 +877,32 @@ namespace FlowPath
 		{
 			if (targetId != NoTarget) return targetId;
 			return -2 - (std::int64_t)map.Index(ClampX(map.CellX(SafeCoordinate(bx))), ClampY(map.CellY(SafeCoordinate(by))));
+		}
+		// The crowd standing round a destination, if there is one now (and paths go round crowds)
+		const CrowdRoute* CrowdAt(float bx, float by, int targetId) const
+		{
+			if (CrowdCost() <= 0.f) return nullptr;
+			const auto r = crowdRoutes.find(RouteKey(bx, by, targetId));
+			return r != crowdRoutes.end() && tick - r->second.tick <= 1 && !r->second.cells.empty() ? &r->second : nullptr;
+		}
+		// The field that goes round a crowd to the destination `plain` leads to (null if it is not ready)
+		const Field* WayRoundCrowd(const CrowdRoute& crowdAtB, const FieldKey& plain, float snappedRadius)
+		{
+			FieldKey key = plain;
+			key.extra = 1;
+			Field& f = Get(key, snappedRadius);
+			// Worked out only as far as the crowd needs (see RecordCrowd), and a quarter farther: so a crowd that
+			// spreads out a little stays within it
+			const float need = (float)(plain.range > 0 ? (std::min)(plain.range, crowdAtB.rangeCells) : crowdAtB.rangeCells);
+			// New costs, or a longer way, at most every few frames: each one means working the path out again
+			if ((f.extraHash != crowdAtB.hash || need > f.range) && (f.extraTick == 0 || tick - f.extraTick >= CrowdEvery()))
+			{
+				f.range = plain.range > 0 ? (std::min)((float)plain.range, need * 1.25f) : need * 1.25f;
+				f.SetExtraCost(crowdAtB.cells);
+				f.extraHash = crowdAtB.hash; f.extraTick = tick;
+			}
+			Build(f);
+			return Ready(key, f);
 		}
 		// crowdCost as used: 0 to 10 (not a number counts as 0, off)
 		float CrowdCost() const { return crowdCost > 0.f ? (std::min)(crowdCost, 10.f) : 0.f; }
@@ -897,6 +950,8 @@ namespace FlowPath
 			route.rangeCells = (int)(std::min)((1.f + 2.f * extra) * farthest / map.cellSize + 8.f, 1.0e7f);
 		}
 
+		// Where a mover on its way to (x, y) finally heads in a field that leads there (see AimAt).
+		Aim AimFor(const Field& f, float x, float y) const { return AimAt(f, x, y, f.startCX, f.startCY); }
 		// Where to aim for a destination at (x, y): the exact position when its cell is usable in this field,
 		// otherwise the nearest usable cell (or the cell the field grows from, (fallbackCX, fallbackCY)).
 		// A destination whose own cell is not usable still counts as reachable (not `blocked`) when the mover can

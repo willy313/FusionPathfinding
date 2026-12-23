@@ -88,7 +88,7 @@ bool Extension::AllObjects(int objectListA, int objectListB, int distance, bool 
 		any = true;
 		const float ax = (float)ho->get_X(), ay = (float)ho->get_Y(), radius = PathRadius(ho, sizePercent);
 		const bool ok = reachedMode ? ReachedDestination(ho->GetFixedValue(), ax, ay, radius, fixedB, bx, by, distance)
-		                            : sys.Query(ax, ay, bx, by, radius, fixedB).Clear();
+		                            : sys.HasClearPath(ax, ay, bx, by, radius, fixedB);
 		if (!ok)
 			return false;
 	}
@@ -150,7 +150,7 @@ bool Extension::ObjectHasClearPath(int objectListA, int objectListB)
 	const float bx = (float)target->get_X(), by = (float)target->get_Y();
 	const int fixedB = target->GetFixedValue();
 	return PickObjects(objectListA, [&](HeaderObject* ho) {
-		return sys.Query((float)ho->get_X(), (float)ho->get_Y(), bx, by, PathRadius(ho, sizePercent), fixedB).Clear();
+		return sys.HasClearPath((float)ho->get_X(), (float)ho->get_Y(), bx, by, PathRadius(ho, sizePercent), fixedB);
 	});
 	FP_CATCH("ObjectHasClearPath", false)
 }
@@ -166,7 +166,7 @@ bool Extension::AllObjectsHaveClearPath(int objectListA, int objectListB)
 bool Extension::PathBetweenPositionsIsClear(int ax, int ay, int bx, int by, int radius)
 {
 	FP_TRY
-	return sys.Query((float)ax, (float)ay, (float)bx, (float)by, (float)(std::max)(radius, 0)).Clear();
+	return sys.HasClearPath((float)ax, (float)ay, (float)bx, (float)by, (float)(std::max)(radius, 0));
 	FP_CATCH("PathBetweenPositionsIsClear", false)
 }
 

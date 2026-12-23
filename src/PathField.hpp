@@ -36,6 +36,7 @@ namespace FlowPath
 		                                 // Single (the field for fleeing's threats keeps to the first one found)
 		float radius = 0.f;              // mover radius (rounded up to its size class) this field is for
 		float range = 0.f;               // in cells: cells farther than this by path are left unreached (0 = no limit)
+		std::uint32_t id = 0;            // names this field: System gives every new field another number, from 1 on
 		std::uint64_t lastUsed = 0;      // tick of the last question asked of this field
 		std::uint64_t question = 0;      // the last question (System::question) that used it: never dropped during it
 
@@ -680,6 +681,54 @@ namespace FlowPath
 		bool blocked = false; // the destination itself is not usable (see Sample::targetBlocked)
 	};
 
+	// A position as the grid sees it: moved inside the map if it is outside, with the four cells whose centres are
+	// around it. What a field says at a position is a blend of those four, each with its weight.
+	struct GridSpot
+	{
+		float px, py;         // the position, moved inside the map
+		int cx, cy;           // the top left one of the four cells
+		float right, down;    // how far the position is towards the cells to the right and below (0 to 1)
+		GridSpot(const Map& m, float x, float y)
+		{
+			const float loX = m.originX + 0.5f * m.cellSize, hiX = m.originX + (m.width - 0.5f) * m.cellSize;
+			const float loY = m.originY + 0.5f * m.cellSize, hiY = m.originY + (m.height - 0.5f) * m.cellSize;
+			px = (std::min)((std::max)(x, loX), hiX);
+			py = (std::min)((std::max)(y, loY), hiY);
+			// In cell-centre units: the centre of cell (0, 0) is at 0.0
+			const float fx = (px - m.originX) / m.cellSize - 0.5f;
+			const float fy = (py - m.originY) / m.cellSize - 0.5f;
+			cx = (int)std::floor(fx); cy = (int)std::floor(fy);
+			right = fx - cx; down = fy - cy;
+		}
+		// Calls use(column, row, cell index, weight) for each of the four cells that is usable in the field.
+		template<class Use> void ForUsableCells(const Map& m, const Field& f, Use use) const
+		{
+			for (int j = 0; j < 2; ++j)
+				for (int i = 0; i < 2; ++i)
+				{
+					const int x = cx + i, y = cy + j;
+					if (!m.InBounds(x, y)) continue;
+					const int idx = m.Index(x, y);
+					if (!f.Usable(idx)) continue;
+					const float w = (i ? right : 1.f - right) * (j ? down : 1.f - down);
+					if (w > 0.f) use(x, y, idx, w);
+				}
+		}
+	};
+	constexpr float LeastWeight = 1e-6f; // (all four weights together; below this none of the cells counts)
+
+	// Whether a field leads on from position (px, py): what SampleField answers as `reachable`, without working out
+	// the direction and the distance.
+	inline bool HasWay(const Map& m, const Field& f, float px, float py)
+	{
+		if (!f.ready || !f.hasTarget) return false;
+		const GridSpot spot(m, px, py);
+		float weights = 0.f;
+		spot.ForUsableCells(m, f, [&](int, int, int, float w) { weights += w; });
+		WayOut out;
+		return weights > LeastWeight || WayBack(m, f, spot.px, spot.py, out);
+	}
+
 	// Asks a field which way to go from position (px, py).
 	// Blocked and unreachable cells get no weight in the blend, so directions never lean into walls. A position inside
 	// a blocked cell is led back to the nearest usable cell, and a position outside the map is led back in.
@@ -692,41 +741,22 @@ namespace FlowPath
 		Sample s;
 		if (!f.ready || !f.hasTarget) return s;
 
-		float wx, wy; // the position, moved inside the map if it is outside
-		{
-			const float loX = m.originX + 0.5f * m.cellSize, hiX = m.originX + (m.width - 0.5f) * m.cellSize;
-			const float loY = m.originY + 0.5f * m.cellSize, hiY = m.originY + (m.height - 0.5f) * m.cellSize;
-			wx = (std::min)((std::max)(px, loX), hiX);
-			wy = (std::min)((std::max)(py, loY), hiY);
-		}
+		const GridSpot spot(m, px, py);
+		const float wx = spot.px, wy = spot.py;
 		const float pushX = wx - px, pushY = wy - py; // non-zero only when the position was outside the map
 		const bool outside = pushX != 0.f || pushY != 0.f;
-
-		// Position in cell-centre units: the centre of cell (0, 0) is at 0.0
-		const float fx = (wx - m.originX) / m.cellSize - 0.5f;
-		const float fy = (wy - m.originY) / m.cellSize - 0.5f;
-		const int x0 = (int)std::floor(fx), y0 = (int)std::floor(fy);
-		const float tfx = fx - x0, tfy = fy - y0;
 
 		float vx = 0.f, vy = 0.f, wsum = 0.f, dsum = 0.f;
 		float lowest = Inf; // the best of the four cells, and its direction
 		Vec2 lowestDir{ 0.f, 0.f };
-		for (int j = 0; j < 2; ++j)
-			for (int i = 0; i < 2; ++i)
-			{
-				const int cx = x0 + i, cy = y0 + j;
-				if (!m.InBounds(cx, cy)) continue;
-				const int idx = m.Index(cx, cy);
-				if (!f.Usable(idx)) continue;
-				const float w = (i ? tfx : 1.f - tfx) * (j ? tfy : 1.f - tfy);
-				if (w <= 0.f) continue;
-				const Vec2 dv = f.DirectionAt(m, cx, cy);
-				vx += dv.x * w; vy += dv.y * w;
-				if (f.dist[idx] < lowest) { lowest = f.dist[idx]; lowestDir = dv; }
-				dsum += (byCost || f.length.empty() ? f.dist[idx] : f.length[idx]) * w;
-				wsum += w;
-			}
-		if (wsum > 1e-6f) { vx /= wsum; vy /= wsum; dsum /= wsum; }
+		spot.ForUsableCells(m, f, [&](int cx, int cy, int idx, float w) {
+			const Vec2 dv = f.DirectionAt(m, cx, cy);
+			vx += dv.x * w; vy += dv.y * w;
+			if (f.dist[idx] < lowest) { lowest = f.dist[idx]; lowestDir = dv; }
+			dsum += (byCost || f.length.empty() ? f.dist[idx] : f.length[idx]) * w;
+			wsum += w;
+		});
+		if (wsum > LeastWeight) { vx /= wsum; vy /= wsum; dsum /= wsum; }
 		// Exactly between two equally good ways the directions cancel out, and the mover would stand still for ever:
 		// then it takes the way of the best cell.
 		s.bestWay = lowestDir; s.agree = std::sqrt(vx * vx + vy * vy);
@@ -736,7 +766,7 @@ namespace FlowPath
 		//  - deep inside (all four surrounding cells unusable): head back to the nearest usable cell (WayBack);
 		//  - only clipping a wall edge (some neighbours usable): keep following the path and add a gentle push out,
 		//    so a mover that grazes a corner is nudged away instead of being thrown back and forth.
-		const bool deep = wsum <= 1e-6f;
+		const bool deep = wsum <= LeastWeight;
 		const bool inside = deep || f.BlockedAt(m, m.CellX(wx), m.CellY(wy));
 		if (inside)
 		{

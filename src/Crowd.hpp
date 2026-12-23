@@ -111,6 +111,18 @@ namespace FlowPath
 			return push;
 		}
 
+		// Whether the object's personal space touches another one's (or nearly: they may be 5% apart).
+		bool Touches(const Agent& self) const
+		{
+			bool touching = false;
+			ForEachNear(self.x, self.y, self.r + maxRadius, [&](const Agent& o) {
+				if (touching || o.id == self.id) return;
+				const float dx = self.x - o.x, dy = self.y - o.y, range = (self.r + o.r) * 1.05f;
+				touching = dx * dx + dy * dy <= range * range;
+			});
+			return touching;
+		}
+
 		// The room an object takes up in a packed clump (square pixels), and how much of the room the clump must fill.
 		static float Footprint(const Agent& a) { const float r = a.rMin > 0.f ? a.rMin : a.pathR; return 4.f * r * r; }
 		// The same, but at least its body (its pathfinding size), however small its personal space
