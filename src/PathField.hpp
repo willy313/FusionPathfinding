@@ -599,7 +599,7 @@ namespace FlowPath
 		const auto wall = [&m](int i) { return m.obstacle[(std::size_t)i] != 0; };
 		const auto straightTo = [&](int tx, int ty) {
 			out.cx = out.viaX = tx; out.cy = out.viaY = ty;
-			out.length = std::hypot((float)(tx - sx), (float)(ty - sy));
+			out.length = Length((float)(tx - sx), (float)(ty - sy));
 			return true;
 		};
 		if (!wall(m.Index(sx, sy)))

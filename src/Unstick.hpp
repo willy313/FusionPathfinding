@@ -31,12 +31,12 @@ namespace FlowPath
 			State& s = states[id];
 			if (s.seen == tick && s.known) return tick < s.helpUntil;
 			// (new, not asked about for a while, or put somewhere else)
-			if (!s.known || tick - s.seen > 2 || std::hypot(x - s.x, y - s.y) > 4.f * MaxStep) { s = State(); s.known = true; s.ax = s.x = x; s.ay = s.y = y; s.anchorTick = tick; }
-			const float step = (std::min)(std::hypot(x - s.x, y - s.y), MaxStep);
+			if (!s.known || tick - s.seen > 2 || Length(x - s.x, y - s.y) > 4.f * MaxStep) { s = State(); s.known = true; s.ax = s.x = x; s.ay = s.y = y; s.anchorTick = tick; }
+			const float step = (std::min)(Length(x - s.x, y - s.y), MaxStep);
 			if (step > 0.f) s.speed = (std::max)(step, s.speed * 0.9f); // (its usual speed, also while it is stuck)
 			s.x = x; s.y = y; s.seen = tick;
 			// Getting on: farther away than turning back and forth takes it
-			if (std::hypot(x - s.ax, y - s.ay) >= (std::max)(3.f, 3.f * s.speed)) { s.ax = x; s.ay = y; s.anchorTick = tick; }
+			if (Length(x - s.ax, y - s.ay) >= (std::max)(3.f, 3.f * s.speed)) { s.ax = x; s.ay = y; s.anchorTick = tick; }
 			if (tick - s.anchorTick >= StuckTicks) { s.helpUntil = tick + HelpTicks; ++s.trouble; }
 			else if (tick >= s.helpUntil) s.trouble = 0;
 			return tick < s.helpUntil;

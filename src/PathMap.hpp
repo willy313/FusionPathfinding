@@ -53,6 +53,9 @@ namespace FlowPath
 		return (float)towardsZero > v ? towardsZero - 1 : towardsZero;
 	}
 
+	// The length of (dx, dy). The same as std::hypot, which is a slow call in the 32-bit programs Fusion makes.
+	inline float Length(float dx, float dy) { return (float)std::sqrt((double)dx * dx + (double)dy * dy); }
+
 	// An inclusive range of cells.
 	struct CellRect
 	{
