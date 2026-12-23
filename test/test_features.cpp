@@ -1084,6 +1084,84 @@ int main()
 		CHECK(same, "the table of the room near the destination is right, also after the map changed");
 	}
 
+	// ---- Tight spots: an enemy pushed into a pocket it does not quite fit in finds its way out, round corners ----
+	{
+		// Part of a level: blocks of 32 px that touch at their corners, with one-tile pockets between them (# = wall).
+		// The enemies slide along the walls like physics objects, with a body of 14 x 16 px.
+		const char* const level[] = {
+			"..............",
+			"..............",
+			".......#......",
+			".....#..#.#...",
+			".......#..#...",
+			"...####.#.....",
+			"..............",
+			"..............",
+		};
+		const int tw = 14, th = 8;
+		const auto wallAt = [&](float x, float y) { return x < 0.f || y < 0.f || x >= tw * 32.f || y >= th * 32.f || level[(int)(y / 32.f)][(int)(x / 32.f)] == '#'; };
+		const auto hits = [&](float x, float y) {
+			for (int j = -1; j <= 1; ++j) for (int i2 = -1; i2 <= 1; ++i2) if (wallAt(x + i2 * 6.99f, y + j * 7.99f)) return true;
+			return false;
+		};
+		int starts = 0, noPath = 0, stuck = 0;
+		const float px = 60.f, py = 220.f;
+		for (float cell : { 8.f, 16.f })
+			for (float radius : { 6.f, 9.f, 11.3f, 16.f })
+				for (float offset : { 0.f, 0.25f, 0.5f })
+				{
+					const float o = offset * cell;
+					System s; s.ResizeMap((int)((tw * 32 + o) / cell + 0.99f), (int)((th * 32 + o) / cell + 0.99f), cell, -o, -o);
+					for (int ty = 0; ty < th; ++ty)
+						for (int tx = 0; tx < tw; ++tx)
+							if (level[ty][tx] == '#') s.map.AddObjectCells(s.map.RectToCells(tx * 32.f, ty * 32.f, tx * 32.f + 32.f, ty * 32.f + 32.f), 1);
+					for (float y = 12.f; y < th * 32.f; y += 8.f)
+						for (float x = 12.f; x < tw * 32.f; x += 8.f)
+						{
+							if (hits(x, y)) continue;
+							++starts;
+							if (!s.Query(x, y, px, py, radius, 7).Clear()) { ++noPath; continue; }
+							const Vec2 end = [&] {
+								float ex = x, ey = y;
+								for (int f = 0; f < 500 && std::hypot(ex - px, ey - py) > 30.f; ++f)
+								{
+									const Sample q = s.Query(ex, ey, px, py, radius, 7);
+									if (!hits(ex + q.vec.x * 2.f, ey)) ex += q.vec.x * 2.f;
+									if (!hits(ex, ey + q.vec.y * 2.f)) ey += q.vec.y * 2.f;
+								}
+								return Vec2{ ex, ey };
+							}();
+							if (std::hypot(end.x - px, end.y - py) > 30.f) ++stuck;
+						}
+				}
+		char msg[200];
+		std::snprintf(msg, sizeof msg, "from %d spots between blocks: %d without a path, %d get stuck", starts, noPath, stuck);
+		CHECK(starts > 20000 && noPath == 0 && stuck == 0, msg);
+	}
+	{
+		// A closed room with enough room for the object, and only a gap too narrow for it, stays closed
+		System s; s.ResizeMap(40, 20, 16.f, 0.f, 0.f);
+		Wall(s.map, 10, 0, 10, 8); Wall(s.map, 10, 10, 10, 19); // a gap of one cell
+		CHECK(!s.Query(60.f, 150.f, 500.f, 150.f, 20.f).reachable, "a room whose only exit is too narrow has no path");
+		const Sample inGap = s.Query(168.f, 152.f, 500.f, 150.f, 20.f);
+		CHECK(inGap.Clear() && inGap.vec.x > 0.5f, "but an object standing in that gap is led out of it");
+	}
+	{
+		// A whole maze too tight for a thousand objects: still quick
+		System s; s.ResizeMap(240, 134, 16.f, 0.f, 0.f);
+		for (int ty = 1; ty < 67; ty += 2) for (int tx = 1; tx < 90; tx += 2) Wall(s.map, tx * 2, ty * 2, tx * 2 + 1, ty * 2 + 1);
+		int found = 0;
+		const auto t0 = std::chrono::steady_clock::now();
+		for (int f = 0; f < 10; ++f)
+		{
+			s.Update();
+			for (int i2 = 0; i2 < 1000; ++i2) found += s.Query(16.f + 64.f * (i2 % 44), 16.f + 64.f * (i2 / 44), 3500.f, 1000.f + f * 16.f, 17.f, 7).reachable;
+		}
+		const double ms = Ms(t0) / 10.0;
+		printf("      1000 objects in a maze too tight for them, target moving: %.2f ms per frame\n", ms);
+		CHECK(found == 10000 && ms < 300.0, "1000 objects in a maze too tight for them all find the way out");
+	}
+
 	printf(fails ? "\n%d FAILED\n" : "\nALL FEATURE TESTS PASSED\n", fails);
 	return fails ? 1 : 0;
 }

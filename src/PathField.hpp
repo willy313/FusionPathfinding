@@ -117,6 +117,32 @@ namespace FlowPath
 			return within;
 		}
 
+		// ---- Ways out of tight spots ----
+		// A mover can stand where its size does not fit (pushed there by others or by physics, or because its real shape is
+		// smaller than its size here). From each such cell: the nearest usable cell, going through free cells only,
+		// however tight. Only tight cells are walked through: a place with room for the mover that has no connection to
+		// the destination stays closed to it. Worked out once per build, when the first mover needs it, and shared.
+		// False if there is no way out of cell `from`; `steps` is its length in cells.
+		bool TightWayOut(const Map& m, int from, int& exit, float& steps) const
+		{
+			if (tightBuild != builds || tightMapVersion != m.version || tightSteps.size() != m.CellCount()) FindTightWays(m);
+			if (tightExit[(std::size_t)from] < 0) return false;
+			exit = tightExit[(std::size_t)from];
+			steps = tightSteps[(std::size_t)from];
+			return true;
+		}
+		// The next cell on the way out of a tight cell (call TightWayOut first), or -1 at its end.
+		int TightNext(const Map& m, int at) const
+		{
+			int best = -1;
+			float bestSteps = tightSteps[(std::size_t)at];
+			ForEachFreeNeighbour(m, at, [&](int next, float step) {
+				if (tightExit[(std::size_t)next] < 0 || tightSteps[(std::size_t)next] + step > tightSteps[(std::size_t)at] + 1e-3f) return;
+				if (tightSteps[(std::size_t)next] < bestSteps) { bestSteps = tightSteps[(std::size_t)next]; best = next; }
+			});
+			return best;
+		}
+
 		// ---- Memory (see System::PathMemory in FlowField.hpp) ----
 		// What this field holds itself, in bytes: its answers, and while it is being worked out, the calculation.
 		// The cell costs it uses are counted apart (ForEachCostTable), because fields of one size share them.
@@ -125,7 +151,7 @@ namespace FlowPath
 			const auto v = [](const auto& vec) { return vec.capacity() * sizeof(vec[0]); };
 			return sizeof(Field) + v(dist) + v(length) + v(owner) + v(viaExtra) + v(seedIds) + v(seedStart)
 				+ v(seedFree) + v(appliedSeeds) + v(pendingSeeds) + v(pendingExtra) + v(extraCost) + v(final_) + v(work)
-				+ v(buildOwner) + v(buildIds) + v(buildStart) + v(buildFree) + v(buildVia) + v(extraCell) + v(buildLength) + v(within)
+				+ v(buildOwner) + v(buildIds) + v(buildStart) + v(buildFree) + v(buildVia) + v(extraCell) + v(buildLength) + v(within) + v(tightExit) + v(tightSteps)
 				+ queue.Bytes();
 		}
 		// Calls f with each table of cell costs this field holds (the one it answers with, and the one it is being
@@ -354,6 +380,54 @@ namespace FlowPath
 		std::vector<char> buildFree;
 		std::vector<float> buildVia, extraCell; // viaExtra being built; the extra cost per cell
 		std::vector<float> buildLength;  // length being built
+		// See TightWayOut: per cell the usable cell its way out leads to (-1 = none), and the steps to it; for which build
+		mutable std::vector<int> tightExit;
+		mutable std::vector<float> tightSteps;
+		mutable std::uint32_t tightBuild = 0;
+		mutable std::uint32_t tightMapVersion = 0;
+		// Calls f(cell, step) for the free cells next to a cell, never past the corner of an obstacle.
+		template<class F> static void ForEachFreeNeighbour(const Map& m, int at, F f)
+		{
+			static const int dx[8] = { 1, -1, 0, 0, 1, 1, -1, -1 }, dy[8] = { 0, 0, 1, -1, 1, -1, 1, -1 };
+			const int cx = at % m.width, cy = at / m.width;
+			const auto isFree = [&m](int x, int y) { return m.InBounds(x, y) && !m.obstacle[(std::size_t)m.Index(x, y)]; };
+			for (int k = 0; k < 8; ++k)
+			{
+				const int nx = cx + dx[k], ny = cy + dy[k];
+				if (!isFree(nx, ny) || (k >= 4 && (!isFree(nx, cy) || !isFree(cx, ny)))) continue;
+				f(m.Index(nx, ny), k < 4 ? 1.f : 1.41421356f);
+			}
+		}
+		void FindTightWays(const Map& m) const
+		{
+			tightBuild = builds; tightMapVersion = m.version;
+			tightExit.assign(m.CellCount(), -1);
+			tightSteps.assign(m.CellCount(), Inf);
+			// Outwards from the usable cells, nearest first. Every step is 1 or 1.41 long, so with a queue for each kind,
+			// both stay in order by themselves and the nearer of the two fronts is the next one.
+			struct Reached { int at; float steps; };
+			std::vector<Reached> open[2];
+			std::size_t head[2] = { 0, 0 };
+			const auto spread = [&](int at, float steps, int exit) {
+				ForEachFreeNeighbour(m, at, [&](int next, float step) {
+					if (!BlockedAt(next) || steps + step >= tightSteps[(std::size_t)next]) return;
+					tightSteps[(std::size_t)next] = steps + step;
+					tightExit[(std::size_t)next] = exit;
+					open[step > 1.f ? 1 : 0].push_back({ next, steps + step });
+				});
+			};
+			for (std::size_t i = 0; i < m.CellCount(); ++i)
+				if (Usable((int)i)) { tightSteps[i] = 0.f; tightExit[i] = (int)i; }
+			for (std::size_t i = 0; i < m.CellCount(); ++i)
+				if (tightSteps[i] == 0.f) spread((int)i, 0.f, (int)i);
+			while (head[0] < open[0].size() || head[1] < open[1].size())
+			{
+				const int q = head[0] >= open[0].size() ? 1 : head[1] >= open[1].size() ? 0 : open[1][head[1]].steps < open[0][head[0]].steps ? 1 : 0;
+				const Reached now = open[q][head[q]++];
+				if (now.steps <= tightSteps[(std::size_t)now.at]) spread(now.at, now.steps, tightExit[(std::size_t)now.at]);
+			}
+		}
+
 		mutable std::vector<std::uint32_t> within; // see CellsWithin: for which build, and whether it covers the whole field
 		mutable std::uint32_t withinBuild = 0;
 		mutable bool withinAll = false;
@@ -502,6 +576,72 @@ namespace FlowPath
 		}, closest);
 	}
 
+	// The way from a cell a mover does not fit in back to the field (see WayBack).
+	struct WayOut
+	{
+		int cx = 0, cy = 0;     // the usable cell it leads to (free for this size, and connected to the destination)
+		int viaX = 0, viaY = 0; // the cell to head for first: along the way, as far as a straight line reaches
+		float length = 0.f;     // in cells
+	};
+
+	// The way back to the field for a mover at (x, y), whose cell is not usable for it.
+	//  - Usually a usable cell is close by in a straight line (NearestUsableCell).
+	//  - Otherwise, from a spot too tight for its size: along the free cells, round corners (Field::TightWayOut).
+	//  - A wall covers part of its cell: from the free cell nearest to it, which is on the mover's side of the wall.
+	//  - Right inside obstacles: out the shortest way, whatever is around.
+	inline bool WayBack(const Map& m, const Field& f, float x, float y, WayOut& out)
+	{
+		int cx = (std::min)((std::max)(m.CellX(x), 0), m.width - 1), cy = (std::min)((std::max)(m.CellY(y), 0), m.height - 1);
+		const int sx = cx, sy = cy;
+		const auto wall = [&m](int i) { return m.obstacle[(std::size_t)i] != 0; };
+		const auto straightTo = [&](int tx, int ty) {
+			out.cx = out.viaX = tx; out.cy = out.viaY = ty;
+			out.length = std::hypot((float)(tx - sx), (float)(ty - sy));
+			return true;
+		};
+		if (!wall(m.Index(sx, sy)))
+		{
+			if (NearestUsableCell(m, f, cx, cy)) return straightTo(cx, cy);
+			int exit;
+			if (!f.TightWayOut(m, m.Index(sx, sy), exit, out.length)) return false;
+			out.cx = exit % m.width; out.cy = exit / m.width;
+			// Head for a cell a little further along the way, so the mover does not walk in steps
+			int at = m.Index(sx, sy);
+			for (int k = 0; k < 6; ++k)
+			{
+				const int next = f.TightNext(m, at);
+				if (next < 0 || !LineIsClear(m, m.CenterX(sx), m.CenterY(sy), m.CenterX(next % m.width), m.CenterY(next / m.width), wall)) break;
+				at = next;
+			}
+			out.viaX = at % m.width; out.viaY = at / m.width;
+			return true;
+		}
+		int beside = -1;
+		float best = Inf;
+		for (int ny = sy - 1; ny <= sy + 1; ++ny)
+			for (int nx = sx - 1; nx <= sx + 1; ++nx)
+			{
+				if (!m.InBounds(nx, ny) || wall(m.Index(nx, ny))) continue;
+				const float half = 0.5f * m.cellSize;
+				const float dx = (std::max)(std::fabs(m.CenterX(nx) - x) - half, 0.f), dy = (std::max)(std::fabs(m.CenterY(ny) - y) - half, 0.f);
+				const float d = dx * dx + dy * dy;
+				if (d < best) { best = d; beside = m.Index(nx, ny); }
+			}
+		if (beside >= 0)
+		{
+			if (f.Usable(beside)) return straightTo(beside % m.width, beside / m.width);
+			int exit;
+			if (f.TightWayOut(m, beside, exit, out.length))
+			{
+				out.cx = exit % m.width; out.cy = exit / m.width;
+				out.viaX = beside % m.width; out.viaY = beside / m.width; // (into that cell first)
+				out.length += 1.f;
+				return true;
+			}
+		}
+		return NearestUsableCell(m, f, cx, cy) && straightTo(cx, cy);
+	}
+
 	// The cell a mover at (x, y) starts from on the field: its own cell, or the nearest usable one. Next to a wall a
 	// mover can stand where neither is found (its own cell is too narrow for it and no usable cell is in a straight
 	// line), while the cells around it still lead on (SampleField blends the four cells around a position): then the
@@ -510,10 +650,12 @@ namespace FlowPath
 	{
 		cx = (std::min)((std::max)(m.CellX(x), 0), m.width - 1);
 		cy = (std::min)((std::max)(m.CellY(y), 0), m.height - 1);
-		if (f.Usable(m.Index(cx, cy)) || NearestUsableCell(m, f, cx, cy)) return true;
+		if (f.Usable(m.Index(cx, cy))) return true;
 		// (a position outside the map counts from the nearest point inside it, as in SampleField)
 		x = (std::min)((std::max)(x, m.originX + 0.5f * m.cellSize), m.originX + (m.width - 0.5f) * m.cellSize);
 		y = (std::min)((std::max)(y, m.originY + 0.5f * m.cellSize), m.originY + (m.height - 0.5f) * m.cellSize);
+		WayOut out;
+		if (WayBack(m, f, x, y, out)) { cx = out.cx; cy = out.cy; return true; }
 		const int x0 = (int)std::floor((x - m.originX) / m.cellSize - 0.5f), y0 = (int)std::floor((y - m.originY) / m.cellSize - 0.5f);
 		float best = -1.f;
 		for (int j = 0; j < 2; ++j)
@@ -538,7 +680,7 @@ namespace FlowPath
 
 	// Asks a field which way to go from position (px, py).
 	// Blocked and unreachable cells get no weight in the blend, so directions never lean into walls. A position inside
-	// a blocked cell is led out to the nearest usable cell, and a position outside the map is led back in.
+	// a blocked cell is led back to the nearest usable cell, and a position outside the map is led back in.
 	// `approach` (pixels, 0 = off) is for destination precision: the field then leads to a spot near the destination
 	// rather than the destination itself, so within this distance of the aim, with nothing in between, the mover
 	// heads straight for the aim instead.
@@ -565,6 +707,8 @@ namespace FlowPath
 		const float tfx = fx - x0, tfy = fy - y0;
 
 		float vx = 0.f, vy = 0.f, wsum = 0.f, dsum = 0.f;
+		float lowest = Inf; // the best of the four cells, and its direction
+		Vec2 lowestDir{ 0.f, 0.f };
 		for (int j = 0; j < 2; ++j)
 			for (int i = 0; i < 2; ++i)
 			{
@@ -576,31 +720,35 @@ namespace FlowPath
 				if (w <= 0.f) continue;
 				const Vec2 dv = f.DirectionAt(m, cx, cy);
 				vx += dv.x * w; vy += dv.y * w;
+				if (f.dist[idx] < lowest) { lowest = f.dist[idx]; lowestDir = dv; }
 				dsum += (byCost || f.length.empty() ? f.dist[idx] : f.length[idx]) * w;
 				wsum += w;
 			}
 		if (wsum > 1e-6f) { vx /= wsum; vy /= wsum; dsum /= wsum; }
+		// Exactly between two equally good ways the directions cancel out, and the mover would stand still for ever:
+		// then it takes the way of the best cell.
+		if (vx * vx + vy * vy < 1e-8f) { vx = lowestDir.x; vy = lowestDir.y; }
 
 		// Is the position inside a blocked cell? Two cases:
-		//  - deep inside (all four surrounding cells unusable): head straight for the nearest usable cell;
+		//  - deep inside (all four surrounding cells unusable): head back to the nearest usable cell (WayBack);
 		//  - only clipping a wall edge (some neighbours usable): keep following the path and add a gentle push out,
 		//    so a mover that grazes a corner is nudged away instead of being thrown back and forth.
 		const bool deep = wsum <= 1e-6f;
 		const bool inside = deep || f.BlockedAt(m, m.CellX(wx), m.CellY(wy));
 		if (inside)
 		{
-			int cx = m.CellX(wx), cy = m.CellY(wy);
-			if (!NearestUsableCell(m, f, cx, cy)) { if (deep) return s; }
+			WayOut out;
+			if (!WayBack(m, f, wx, wy, out)) { if (deep) return s; }
 			else
 			{
-				float ex = m.CenterX(cx) - wx, ey = m.CenterY(cy) - wy;
+				float ex = m.CenterX(out.viaX) - wx, ey = m.CenterY(out.viaY) - wy;
 				const float el = std::sqrt(ex * ex + ey * ey);
 				if (el > 1e-3f) { ex /= el; ey /= el; } else { ex = ey = 0.f; }
 				if (deep)
 				{
 					vx = ex; vy = ey;
-					const int ci = m.Index(cx, cy);
-					dsum = (byCost || f.length.empty() ? f.dist[ci] : f.length[ci]) + el / m.cellSize;
+					const int ci = m.Index(out.cx, out.cy);
+					dsum = (byCost || f.length.empty() ? f.dist[ci] : f.length[ci]) + (std::max)(out.length, el / m.cellSize);
 				}
 				else
 				{
