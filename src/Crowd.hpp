@@ -288,7 +288,7 @@ namespace FlowPath
 		const float fx = (std::min)((std::max)((x - m.originX) / m.cellSize - 0.5f, 0.f), (float)(m.width - 1));
 		const float fy = (std::min)((std::max)((y - m.originY) / m.cellSize - 0.5f, 0.f), (float)(m.height - 1));
 		if (std::isnan(fx) || std::isnan(fy)) return Inf;
-		const int x0 = (int)std::floor(fx), y0 = (int)std::floor(fy);
+		const int x0 = FloorToInt(fx), y0 = FloorToInt(fy);
 		const int x1 = (std::min)(x0 + 1, m.width - 1), y1 = (std::min)(y0 + 1, m.height - 1);
 		const float tx = fx - x0, ty = fy - y0;
 		const float a = m.wallDistance[m.Index(x0, y0)], b = m.wallDistance[m.Index(x1, y0)];

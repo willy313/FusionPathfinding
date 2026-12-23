@@ -21,8 +21,8 @@ int main(int argc, char** argv)
 			set.roomsX = 12; set.roomsY = 8;
 			CrowdGame<> game(set);
 			for (int i = 0; i < frames; ++i) game.Frame();
-			std::printf("%s, %s\t%.3f\t%016llx\n", space.name, limit ? "5000 cells per frame" : "no calculation limit",
-				game.pathfindingMs / frames, (unsigned long long)game.fingerprint);
+			std::printf("%s, %s\t%016llx\t%.3f\t%.3f\t%.3f\t%.3f\n", space.name, limit ? "5000 cells per frame" : "no calculation limit",
+				(unsigned long long)game.fingerprint, game.ms.frameStart / frames, game.ms.clearPath / frames, game.ms.reached / frames, game.ms.direction / frames);
 		}
 	return 0;
 }

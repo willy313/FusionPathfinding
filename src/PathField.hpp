@@ -697,7 +697,7 @@ namespace FlowPath
 			// In cell-centre units: the centre of cell (0, 0) is at 0.0
 			const float fx = (px - m.originX) / m.cellSize - 0.5f;
 			const float fy = (py - m.originY) / m.cellSize - 0.5f;
-			cx = (int)std::floor(fx); cy = (int)std::floor(fy);
+			cx = FloorToInt(fx); cy = FloorToInt(fy);
 			right = fx - cx; down = fy - cy;
 		}
 		// Calls use(column, row, cell index, weight) for each of the four cells that is usable in the field.

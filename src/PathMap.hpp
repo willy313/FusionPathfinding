@@ -43,12 +43,14 @@ namespace FlowPath
 		if (std::isnan(v)) return fallback;
 		return (std::min)((std::max)(v, -MaxCoordinate), MaxCoordinate);
 	}
-	// Floor of a float as an int, for any float (not-a-number and huge values included).
+	// Floor of a float as an int, for any float (not-a-number and huge values included). Every question uses it many
+	// times, and std::floor is a slow call in the 32-bit programs Fusion makes.
 	inline int FloorToInt(float v)
 	{
 		if (!(v > -MaxCoordinate)) return (int)-MaxCoordinate; // also not-a-number
 		if (v > MaxCoordinate) return (int)MaxCoordinate;
-		return (int)std::floor(v);
+		const int towardsZero = (int)v;
+		return (float)towardsZero > v ? towardsZero - 1 : towardsZero;
 	}
 
 	// An inclusive range of cells.

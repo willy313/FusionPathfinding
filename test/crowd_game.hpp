@@ -43,7 +43,8 @@ template<class Ask = AskAsExtension> class CrowdGame
 public:
 	FlowPath::System sys;
 	std::uint64_t fingerprint = 1469598103934665603ull; // of everything that was answered and where everybody went
-	double pathfindingMs = 0.0;                         // time spent on pathfinding so far
+	// Time spent on pathfinding so far (milliseconds)
+	struct Times { double frameStart = 0.0, clearPath = 0.0, reached = 0.0, direction = 0.0; } ms;
 
 	explicit CrowdGame(const GameSettings& settings) : set(settings), random(7)
 	{
@@ -64,15 +65,14 @@ public:
 	{
 		if (set.targetWalks) WalkTarget();
 		const float bx = std::floor(targetX), by = std::floor(targetY); // (Fusion gives whole positions)
-		const auto start = std::chrono::steady_clock::now();
-		StartFrame();
+		Measure(ms.frameStart, [&]() { StartFrame(); });
 		for (Object& o : objects) o.picked = true;
-		for (const bool askReached : { set.reachedFirst, !set.reachedFirst })
-			for (Object& o : objects)
-				if (o.picked) o.picked = askReached ? !Reached(o, bx, by) : ClearPath(o, bx, by);
-		for (Object& o : objects)
-			if (o.picked) o.direction = Direction(o, bx, by);
-		pathfindingMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+		const auto keepClear = [&]() { for (Object& o : objects) if (o.picked) o.picked = ClearPath(o, bx, by); };
+		const auto dropReached = [&]() { for (Object& o : objects) if (o.picked) o.picked = !Reached(o, bx, by); };
+		if (set.reachedFirst) Measure(ms.reached, dropReached);
+		Measure(ms.clearPath, keepClear);
+		if (!set.reachedFirst) Measure(ms.reached, dropReached);
+		Measure(ms.direction, [&]() { for (Object& o : objects) if (o.picked) o.direction = Direction(o, bx, by); });
 		for (Object& o : objects)
 		{
 			Note(o.picked ? 1.f : 0.f);
@@ -93,6 +93,13 @@ private:
 	float targetX = 0.f, targetY = 0.f, goalX = 0.f, goalY = 0.f;
 	std::vector<char> reachedSet;
 	bool haveReached = false;
+
+	template<class Work> static void Measure(double& total, Work work)
+	{
+		const auto start = std::chrono::steady_clock::now();
+		work();
+		total += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+	}
 
 	// Rooms next to each other, with a door in every wall between two and a few pillars
 	void MakeRooms()
