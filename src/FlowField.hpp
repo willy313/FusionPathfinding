@@ -1119,7 +1119,7 @@ namespace FlowPath
 
 	// The status lines at the top left of the on-screen debug drawing (frame coordinates x, y): how many paths are
 	// remembered and how much memory they use (red while it is full), and what the pathfinder had to change.
-	inline void CollectDebugStatus(const System& s, int x, int y, std::vector<DebugFill>& out)
+	inline void CollectDebugStatus(const System& s, int x, int y, std::vector<DebugFill>& out, const char* problem = nullptr)
 	{
 		const Rgba white{ 255, 255, 255, 255 }, red{ 255, 70, 70, 255 }, yellow{ 255, 210, 0, 255 };
 		const bool full = s.MemoryFull();
@@ -1134,5 +1134,7 @@ namespace FlowPath
 			std::snprintf(line, sizeof line, "CELL SIZE RAISED FROM %.0f TO %.0f (MAP TOO BIG)", s.map.requestedCellSize, s.map.cellSize);
 			CollectDebugText(x, y += step, line, yellow, out);
 		}
+		if (problem)
+			CollectDebugText(x, y += step, problem, red, out);
 	}
 }

@@ -2,6 +2,7 @@
 // target every N frames, the maximum chase distance, the nearest of several destinations, and fleeing.
 #include "../src/FlowField.hpp"
 #include "../src/MaskObstacle.hpp"
+#include <random>
 #include <set>
 #include <cstdio>
 #include <chrono>
@@ -929,6 +930,65 @@ int main()
 		CHECK(onMap(s.map) == expected(s.map, k, 600.f, -40.f), "at another cell size the mask is put back from where it last was");
 		ForgetMaskObstacle(s.map, edge); s.map.Refresh();
 		CHECK(s.map.ObstacleCount() == 0, "and removing it leaves no obstacle behind");
+
+		// The other ways a mask can be written (leftmost pixel in the lowest bit, solid pixels clear): the same cells
+		{
+			const auto word = [](bool msb, bool set) {
+				unsigned v = 0;
+				for (const int x : { 0, 1, 2, 5 }) v |= msb ? 0x8000u >> x : 1u << x;
+				return (std::uint16_t)(set ? v : ~v);
+			};
+			int bad = 0;
+			TestMask p(83, 40);
+			p.Block(3, 5, 9, 9); p.Block(31, 0, 34, 3); p.Set(82, 39); p.Set(16, 20);
+			for (const bool msb : { true, false })
+				for (const bool set : { true, false })
+				{
+					bool gotMsb = !msb, gotSet = !set;
+					if (!ReadMaskLayout(word(msb, set), gotMsb, gotSet) || gotMsb != msb || gotSet != set) ++bad;
+					TestMask q = p;
+					for (int y = 0; y < p.h; ++y)
+						for (int w = 0; w < p.rowBytes / 2; ++w)
+						{
+							const std::size_t at = (std::size_t)y * p.rowBytes + (std::size_t)w * 2;
+							const unsigned v = (unsigned)p.bits[at] | ((unsigned)p.bits[at + 1] << 8);
+							unsigned r = v;
+							if (!msb) { r = 0; for (int b = 0; b < 16; ++b) if (v & (1u << b)) r |= 0x8000u >> b; }
+							if (!set) r ^= 0xFFFFu;
+							q.bits[at] = (std::uint8_t)(r & 0xFF); q.bits[at + 1] = (std::uint8_t)(r >> 8);
+						}
+					MaskView v = q.View(); v.msbFirst = msb; v.setIsSolid = set;
+					System t; t.ResizeMap(30, 20, 7.f, 0.f, 0.f);
+					MaskObstacle a;
+					UpdateMaskObstacle(t.map, a, v, 11.f, 4.f); t.map.Refresh();
+					if (onMap(t.map) != expected(t.map, p, 11.f, 4.f)) ++bad;
+					t.map.ClearObstacles(); ReapplyMaskObstacle(t.map, a); t.map.Refresh(); // (from the copy it keeps)
+					if (onMap(t.map) != expected(t.map, p, 11.f, 4.f)) ++bad;
+				}
+			CHECK(bad == 0, "a mask written in any of the four ways gives the same cells");
+			bool msb = true, set = true;
+			CHECK(!ReadMaskLayout(0, msb, set) && !ReadMaskLayout(0xFFFF, msb, set) && !ReadMaskLayout(0x1234, msb, set) && msb && set, "an answer that makes no sense changes nothing");
+		}
+
+		// Random masks at random positions and cell sizes that are no whole number: the same as pixel by pixel
+		{
+			std::mt19937 r(5);
+			int bad = 0;
+			for (int n = 0; n < 6000; ++n)
+			{
+				TestMask q(1 + (int)(r() % 200), 1 + (int)(r() % 60));
+				const int kind = (int)(r() % 3);
+				for (std::uint8_t& b : q.bits) b = (std::uint8_t)(kind == 0 ? (r() % 40 ? 0u : 1u << (r() % 8)) : kind == 1 ? r() & 0xFFu : 0xFFu);
+				Map m;
+				m.Resize(1 + (int)(r() % 30), 1 + (int)(r() % 20), 2.f + (float)(r() % 300) / 10.f, (float)(r() % 100) - 49.7f, (float)(r() % 100) - 50.f);
+				const float left = (float)(r() % 400) - 200.f + (float)(r() % 4) * 0.25f, top = (float)(r() % 200) - 100.f + (float)(r() % 4) * 0.25f;
+				std::vector<int> cells;
+				MaskCells(m, q.View(), left, top, cells);
+				const std::set<int> right = expected(m, q, left, top);
+				if (cells != std::vector<int>(right.begin(), right.end())) ++bad;
+			}
+			CHECK(bad == 0, "6000 random masks: exactly the cells found pixel by pixel, each once and in order");
+		}
 
 		// A mask the size of a big tile map, checked again every frame while nothing changes
 		s.ResizeMap(250, 250, 16.f, 0.f, 0.f);

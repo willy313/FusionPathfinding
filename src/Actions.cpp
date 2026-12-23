@@ -110,12 +110,14 @@ void Extension::ApplyObjectObstacles(bool add)
 		// An object that gives its own collision mask (other extensions, such as tile maps): only its solid pixels
 		FlowPath::MaskView mask;
 		float maskLeft, maskTop;
-		if (FusionRuntime::CollisionMask(rhPtr, rdPtr->get_rHo(), ho, mask, maskLeft, maskTop))
+		const FusionRuntime::MaskAnswer answer = FusionRuntime::CollisionMask(rhPtr, rdPtr->get_rHo(), ho, mask, maskLeft, maskTop);
+		if (answer == FusionRuntime::MaskAnswer::Given)
 		{
 			FlowPath::UpdateMaskObstacle(sys.map, maskObstacles[fixedValue], mask, maskLeft, maskTop);
 			continue;
 		}
-		// Any other object: its rectangle
+		// Any other object: its rectangle (until it gives a mask, if it can)
+		const bool waits = answer == FusionRuntime::MaskAnswer::NotNow || answer == FusionRuntime::MaskAnswer::NotFound;
 		float left, top, right, bottom;
 		if (!ObjectRect(rhPtr, ho, left, top, right, bottom))
 		{
@@ -123,13 +125,20 @@ void Extension::ApplyObjectObstacles(bool add)
 			continue;
 		}
 		const FlowPath::CellRect cells = sys.map.RectToCells(left, top, right, bottom);
-		if (!cells.Valid())
+		if (!cells.Valid() && !waits)
 		{
 			FlowLog::Warn("ObjectOutsideMap", "Add obstacles: object %d at (%.0f, %.0f) is outside the map, it is skipped", fixedValue, left, top);
 			continue;
 		}
 		sys.map.AddObjectCells(cells, +1);
-		objectObstacles[fixedValue] = { cells, left, top, right, bottom };
+		const ObjectObstacle& added = objectObstacles[fixedValue] = { cells, left, top, right, bottom, waits };
+		if (CoversTheMap(added))
+			FlowLog::Warn("MaskMissing", answer == FusionRuntime::MaskAnswer::NotNow
+				? "Add obstacles: object %d (of another extension) gives no collision mask at the moment, so its whole rectangle is an obstacle, "
+				  "which covers most of the map. Turn on the collision of that extension (for a tile map, choose its collision layer); as soon "
+				  "as it gives a mask, only its solid parts are obstacles"
+				: "Add obstacles: the extension of object %d could not be asked for its collision mask in this version of Fusion, so its whole "
+				  "rectangle is an obstacle, which covers most of the map. Use obstacle backdrops instead, and please report this", fixedValue);
 	}
 	sys.map.Refresh();
 }
@@ -150,18 +159,41 @@ void Extension::ForgetObjectObstacle(int fixedValue)
 	}
 }
 
+bool Extension::AnyWaitsForMask() const
+{
+	return std::any_of(objectObstacles.begin(), objectObstacles.end(), [](const auto& kv) { return kv.second.waitsForMask; });
+}
+
 // Reads the masks of all objects added as obstacles by their mask again, and changes the cells where they changed.
-// Run every maskUpdateEvery frames (Handle). An object that gives no mask at the moment keeps its last one.
+// Run every maskUpdateEvery frames (Handle). An object that gives no mask at the moment keeps its last one, or its
+// rectangle if it never gave one.
 bool Extension::UpdateMaskObstacles()
 {
 	bool changed = false;
+	std::vector<int> given; // the ones that waited for a mask and have one now
+	for (const auto& kv : objectObstacles)
+	{
+		if (!kv.second.waitsForMask)
+			continue;
+		auto obj = Runtime.RunObjPtrFromFixed(kv.first);
+		FlowPath::MaskView mask;
+		float left, top;
+		if (obj && FusionRuntime::CollisionMask(rhPtr, rdPtr->get_rHo(), obj->get_rHo(), mask, left, top) == FusionRuntime::MaskAnswer::Given)
+			given.push_back(kv.first);
+	}
+	for (const int fixedValue : given)
+	{
+		ForgetObjectObstacle(fixedValue); // (its rectangle)
+		maskObstacles[fixedValue];        // read below, with the others
+		changed = true;
+	}
 	for (auto& kv : maskObstacles)
 	{
 		auto obj = Runtime.RunObjPtrFromFixed(kv.first);
 		HeaderObject* const ho = obj ? obj->get_rHo() : nullptr;
 		FlowPath::MaskView mask;
 		float left, top;
-		if (ho && FusionRuntime::CollisionMask(rhPtr, rdPtr->get_rHo(), ho, mask, left, top))
+		if (ho && FusionRuntime::CollisionMask(rhPtr, rdPtr->get_rHo(), ho, mask, left, top) == FusionRuntime::MaskAnswer::Given)
 			changed |= FlowPath::UpdateMaskObstacle(sys.map, kv.second, mask, left, top);
 	}
 	return changed;

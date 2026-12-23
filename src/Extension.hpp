@@ -86,16 +86,21 @@ public:
 	int backdropPrecision = 0;          // 0 = a cell is an obstacle if any part of it touches one; 1 = only if its middle half does
 	int sizePercent = 50;               // pathfinding size of objects as a percentage of their own size (see PathRadius)
 	// Objects added as obstacles: Fixed value -> the cells they cover, so they can be moved or removed exactly, and
-	// their rectangle when added (frame pixels), so they can be added again at another cell size.
-	struct ObjectObstacle { FlowPath::CellRect cells; float left, top, right, bottom; };
+	// their rectangle when added (frame pixels), so they can be added again at another cell size. An object of another
+	// extension that has no collision mask yet waits for one: as soon as it gives one, that replaces the rectangle.
+	struct ObjectObstacle { FlowPath::CellRect cells; float left, top, right, bottom; bool waitsForMask; };
 	std::unordered_map<int, ObjectObstacle> objectObstacles;
+	bool AnyWaitsForMask() const;
+	// Such a rectangle covers half the map or more: that is never what was meant (a tile map without its mask), so it
+	// is said in a warning and on screen (debug drawing).
+	bool CoversTheMap(const ObjectObstacle& o) const { return o.waitsForMask && sys.map.Clip(o.cells).Count() * 2 >= (long long)sys.map.CellCount(); }
 	// Objects added as obstacles that give their own collision mask (other extensions, such as tile maps): Fixed value
 	// -> the cells their solid pixels are in, and the mask those were worked out from. Checked for changes every
 	// maskUpdateEvery frames (property and action); see UpdateMaskObstacles.
 	std::unordered_map<int, FlowPath::MaskObstacle> maskObstacles;
 	int maskUpdateEvery = 6;
 	int maskFramesLeft = 0;
-	bool UpdateMaskObstacles();         // all of them, now; true if the map changed
+	bool UpdateMaskObstacles();         // all of them (and the ones that wait for a mask), now; true if the map changed
 	// Backdrop refreshes to do again on the next frames: Fusion adds an image pasted into the background to its
 	// obstacles only after the events have run, so a refresh in the same event as the paste would miss it (see Handle)
 	struct LaterRefresh { bool all; float x0, y0, x1, y1; int framesLeft; };

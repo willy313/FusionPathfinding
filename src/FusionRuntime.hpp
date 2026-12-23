@@ -36,9 +36,16 @@ namespace FusionRuntime
 	// -1 = all layers). `self` is the pathfinder object, which asks.
 	bool BackdropObstacleIn(HeaderObject* self, int x, int y, int width, int height, int fusionLayer);
 
-	// The collision mask another extension's object gives, if it gives one, and the frame position of the mask's
-	// top-left pixel. `self` is the pathfinder object. The mask belongs to the other extension: read it at once.
-	bool CollisionMask(RunHeader* rh, HeaderObject* self, HeaderObject* ho, FlowPath::MaskView& mask, float& left, float& top);
+	// The collision mask another extension's object gives, and the frame position of the mask's top-left pixel (both only
+	// set if one is Given). `self` is the pathfinder object. The mask belongs to the other extension: read it at once.
+	enum class MaskAnswer
+	{
+		Given,    // here it is
+		NotNow,   // the extension can give masks, but has none for this object at the moment (it may later)
+		NoMasks,  // not another extension's object, or an extension that never gives masks
+		NotFound, // another extension's object, but its extension could not be found to ask it
+	};
+	MaskAnswer CollisionMask(RunHeader* rh, HeaderObject* self, HeaderObject* ho, FlowPath::MaskView& mask, float& left, float& top);
 
 	// Draws the on-screen debug drawing: filled rectangles in frame pixels, onto the game window. Keeps what it needs
 	// between frames (the way of drawing that works, and images made for it) until it is destroyed.

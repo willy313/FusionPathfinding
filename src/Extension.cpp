@@ -209,7 +209,7 @@ REFLAG Extension::Handle()
 	}
 	ForgetDestroyedObjects();
 	// Objects added as obstacles by their collision mask: their solid parts may have changed or moved
-	if (!maskObstacles.empty() && --maskFramesLeft <= 0)
+	if ((!maskObstacles.empty() || AnyWaitsForMask()) && --maskFramesLeft <= 0)
 	{
 		maskFramesLeft = maskUpdateEvery;
 		if (UpdateMaskObstacles())
@@ -654,7 +654,8 @@ void Extension::DebugDraw()
 	}
 
 	// The status lines at the top left of the window
-	FlowPath::CollectDebugStatus(sys, wx + 4, wy + 4, fills);
+	const bool noMask = std::any_of(objectObstacles.begin(), objectObstacles.end(), [this](const auto& kv) { return CoversTheMap(kv.second); });
+	FlowPath::CollectDebugStatus(sys, wx + 4, wy + 4, fills, noMask ? "NO COLLISION MASK: A WHOLE OBJECT IS AN OBSTACLE (TURN ON ITS COLLISION)" : nullptr);
 
 	debugPainter.Draw(rhPtr, fills);
 }

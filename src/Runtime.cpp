@@ -65,75 +65,130 @@ bool FusionRuntime::BackdropObstacleIn(HeaderObject* self, int x, int y, int wid
 }
 
 // ---- Other extensions' collision masks ----
-// Fusion keeps a table of the functions of every extension in the application, one entry per extension; an
-// extension object's type (hoType) is KPX_BASE + its extension's place in that table. The size of an entry is
-// checked once, by finding this extension's own entry; if it cannot be found, no masks are read and objects are
-// added by their rectangle.
+// An extension is a DLL with a set of functions Fusion knows by name. One of them gives an object's collision mask
+// (GetRunObjectCollisionMask); Fusion itself asks for the mask with it. So: find the DLL the object belongs to, look the
+// function up by its name, and ask.
 
 // This extension's own HandleRunObject, as DarkEdif exports it to Fusion (Lib/Shared/Edif.General.cpp)
 REFLAG FusionAPI HandleRunObject(RUNDATA* rdPtr);
 
-// The entry of an object's extension, for a guess of the entry size (null if the object is not an extension).
-static const kpj* ExtensionEntry(RunHeader* rh, HeaderObject* ho, int entrySize)
+using CollisionMaskFn = sMask* (FusionAPI*)(HeaderObject* object, LPARAM flags);
+
+// The extension (its DLL) a function belongs to. Null if the address is not in one: Fusion's own code has no function
+// named HandleRunObject.
+static HMODULE ExtensionAt(const void* function)
 {
-	if (entrySize <= 0 || !ho || ho->hoType < KPX_BASE || !rh->rh4.rh4KpxJumps)
+	HMODULE dll = nullptr;
+	if (!function || !GetModuleHandleEx(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+		reinterpret_cast<LPCTSTR>(function), &dll))
 		return nullptr;
-	return (const kpj*)((const char*)rh->rh4.rh4KpxJumps + (std::size_t)(ho->hoType - KPX_BASE) * (std::size_t)entrySize);
+	return GetProcAddress(dll, "HandleRunObject") ? dll : nullptr;
 }
 
-// Whether the entry is this extension's own (if the guess was wrong, reading it may fail: that counts as no)
-static bool EntryIsOurs(const kpj* entry)
+// Fusion also keeps a table with the functions of every extension in the application; an extension object's type is
+// KPX_BASE + its extension's place in it. Gives HandleRunObject of an object's extension, for entries of this size
+// (null if there is nothing to read there).
+static const void* TableHandler(RunHeader* rh, HeaderObject* ho, int entrySize)
 {
-	__try { return entry && (const void*)entry->HandleRunObject == (const void*)&HandleRunObject; }
-	__except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+	__try
+	{
+		if (!rh->rh4.rh4KpxJumps) return nullptr;
+		const kpj* const entry = (const kpj*)((const char*)rh->rh4.rh4KpxJumps + (std::size_t)(ho->hoType - KPX_BASE) * (std::size_t)entrySize);
+		return (const void*)entry->HandleRunObject;
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
+}
+
+// The extension an object belongs to; null if it cannot be found.
+static HMODULE ExtensionOf(RunHeader* rh, HeaderObject* self, HeaderObject* ho)
+{
+	// Every object knows its extension's functions
+	for (const void* const function : { (const void*)ho->hoHandleRoutine, (const void*)ho->hoDisplayRoutine })
+		if (const HMODULE dll = ExtensionAt(function))
+			return dll;
+	// Otherwise the table. An entry size is right if this extension's own entry and the object's are both in place.
+	const HMODULE own = ExtensionAt((const void*)&HandleRunObject);
+	for (const int size : { (int)sizeof(kpj), (int)KPJ_SIZE })
+	{
+		const void* const function = TableHandler(rh, ho, size);
+		const HMODULE dll = ExtensionAt(function);
+		if (own && dll && (const void*)GetProcAddress(dll, "HandleRunObject") == function && ExtensionAt(TableHandler(rh, self, size)) == own)
+			return dll;
+	}
+	return nullptr;
 }
 
 // Asks an extension for its collision mask (flags 0: the mask for obstacles). Null if it has none, or if the extension
 // crashed while making it (`crashed` is then true): the game goes on without the mask.
-static sMask* AskCollisionMask(const kpj* entry, HeaderObject* ho, bool& crashed)
+static sMask* AskCollisionMask(CollisionMaskFn ask, HeaderObject* ho, bool& crashed)
 {
-	__try { return entry->GetRunObjectCollisionMask ? entry->GetRunObjectCollisionMask(ho, 0) : nullptr; }
+	__try { return ask(ho, 0); }
 	__except (EXCEPTION_EXECUTE_HANDLER) { crashed = true; return nullptr; }
 }
 
-bool FusionRuntime::CollisionMask(RunHeader* rh, HeaderObject* self, HeaderObject* ho, FlowPath::MaskView& mask, float& left, float& top)
+// How this Fusion writes masks: which bit of a word is the leftmost pixel, and whether solid pixels are set or clear.
+// Learnt once, from the mask Fusion makes of a small image of 16 pixels of which four are solid. Anything but one of
+// the four possible answers is ignored: then it is Fusion's usual way (see MaskView).
+struct MaskLayout { bool msbFirst = true, setIsSolid = true; };
+static MaskLayout LearnMaskLayout()
+{
+	MaskLayout layout;
+	cSurface* proto = nullptr;
+	if (!GetSurfacePrototype(&proto, 24, (int)SurfaceType::Memory, (int)SurfaceDriver::DIB) || !proto)
+		return layout;
+	cSurface* const image = NewSurface();
+	image->Create(16, 1, proto);
+	const COLORREF clear = RGB(255, 0, 255);
+	if (image->IsValid() && image->Fill(255, 0, 255))
+	{
+		image->SetTransparentColor(clear);
+		for (const int x : { 0, 1, 2, 5 })
+			image->SetPixel(x, 0, (COLORREF)RGB(0, 0, 0));
+		const std::size_t bytes = image->CreateMask(nullptr, 0);
+		if (bytes >= sizeof(sMask) + 2 && bytes <= 4096)
+		{
+			std::vector<std::uint32_t> memory(bytes / 4 + 2, 0u);
+			sMask* const mask = reinterpret_cast<sMask*>(memory.data());
+			image->CreateMask(mask, 0);
+			FlowPath::ReadMaskLayout(*reinterpret_cast<const std::uint16_t*>(mask + 1), layout.msbFirst, layout.setIsSolid);
+		}
+	}
+	DeleteSurface(image);
+	return layout;
+}
+
+FusionRuntime::MaskAnswer FusionRuntime::CollisionMask(RunHeader* rh, HeaderObject* self, HeaderObject* ho, FlowPath::MaskView& mask, float& left, float& top)
 {
 	if (!ho || ho->hoType < KPX_BASE || ho == self)
-		return false;
-	static int entrySize = -1; // -1 = not looked for yet, 0 = not found (the same for the whole application)
-	if (entrySize < 0)
-	{
-		entrySize = 0;
-		for (const int size : { (int)sizeof(kpj), (int)KPJ_SIZE })
-			if (EntryIsOurs(ExtensionEntry(rh, self, size)))
-			{
-				entrySize = size;
-				break;
-			}
-		if (entrySize == 0)
-			FlowLog::Warn("MaskTable", "Add obstacles: this version of Fusion does not let the pathfinder read other extensions' collision "
-				"masks, so they are added by their rectangle");
-	}
-	const kpj* const entry = ExtensionEntry(rh, ho, entrySize);
+		return MaskAnswer::NoMasks;
+	const HMODULE extension = ExtensionOf(rh, self, ho);
+	if (!extension)
+		return MaskAnswer::NotFound;
+	const auto ask = reinterpret_cast<CollisionMaskFn>(GetProcAddress(extension, "GetRunObjectCollisionMask"));
+	if (!ask)
+		return MaskAnswer::NoMasks;
 	bool crashed = false;
-	sMask* const m = entry ? AskCollisionMask(entry, ho, crashed) : nullptr;
+	const sMask* const m = AskCollisionMask(ask, ho, crashed);
 	if (crashed)
 		FlowLog::Warn("MaskCrash", "Add obstacles: another extension failed while giving the collision mask of object %d, so the object is "
 			"added by its rectangle, or keeps its last mask", ho->GetFixedValue());
 	if (!m || m->mkWidth <= 0 || m->mkHeight <= 0)
-		return false;
+		return MaskAnswer::NotNow;
+	static const MaskLayout layout = LearnMaskLayout();
 	mask.bits = (const std::uint8_t*)(m + 1); // (the pixels follow the header)
 	mask.width = m->mkWidth;
 	mask.height = m->mkHeight;
 	mask.rowBytes = (int)m->mkWidthBytes;
+	mask.msbFirst = layout.msbFirst;
+	mask.setIsSolid = layout.setIsSolid;
 	if (!mask.Valid())
-		return false;
+		return MaskAnswer::NotNow;
 	// The mask is the object's image: its hotspot is the object's position. A mask the size of the image uses the
 	// image's hotspot, any other (a turned or resized image) its own.
 	const bool imageSize = mask.width == ho->get_ImgWidth() && mask.height == ho->get_ImgHeight();
 	left = (float)(ho->get_X() - (imageSize ? ho->get_ImgXSpot() : m->mkXSpot));
 	top = (float)(ho->get_Y() - (imageSize ? ho->get_ImgYSpot() : m->mkYSpot));
-	return true;
+	return MaskAnswer::Given;
 }
 
 // ---- On-screen debug drawing ----
@@ -344,7 +399,7 @@ bool FusionRuntime::BackdropObstacleIn(HeaderObject*, int, int, int, int, int)
 }
 
 // Other runtimes: other extensions' collision masks. Until then such objects are added by their rectangle.
-bool FusionRuntime::CollisionMask(RunHeader*, HeaderObject*, HeaderObject*, FlowPath::MaskView&, float&, float&) { return false; }
+FusionRuntime::MaskAnswer FusionRuntime::CollisionMask(RunHeader*, HeaderObject*, HeaderObject*, FlowPath::MaskView&, float&, float&) { return MaskAnswer::NoMasks; }
 
 // Other runtimes: the on-screen debug drawing. Until then nothing is drawn.
 void FusionRuntime::DebugPainter::Draw(RunHeader*, const std::vector<FlowPath::DebugFill>&)
